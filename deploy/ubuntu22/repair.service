@@ -1,0 +1,29 @@
+[Unit]
+Description=Store Facility Repair API
+After=network.target mysql.service redis-server.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=repair
+Group=repair
+WorkingDirectory=/opt/repair/current
+EnvironmentFile=/etc/repair/repair.env
+# This is an initial memory budget, not a measured capacity guarantee.
+ExecStart=/usr/bin/java -Xms256m -Xmx768m -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -XX:+ExitOnOutOfMemoryError -jar /opt/repair/current/repair-system.jar
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/repair
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

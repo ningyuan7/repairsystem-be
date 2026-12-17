@@ -25,6 +25,13 @@ import java.util.*;
 
 @Configuration
 public class RepairSecurityConfiguration {
+    private static final String AUTH_PREFIX = "/api/v1/auth/";
+    private static final String REPAIR_PREFIX = "/api/v1/repair/";
+    private static final String ACCEPT_INVITATION = REPAIR_PREFIX + "invitations/accept";
+    private static final String PREVIEW_INVITATION = REPAIR_PREFIX + "invitations/preview";
+    private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
+    private static final Duration MINUTE = Duration.ofMinutes(1);
+
     @Bean SecurityFilterChain repairSecurity(HttpSecurity http,JwtDecoder decoder,RepairAccess access,ObjectMapper json,
                                               RedisRateLimiter limiter,AbuseProtectionProperties protection,com.gaofeng.repair.access.service.LoginSessions sessions,@Value("${repair.cors-origins:http://localhost:5173}") String trustedOrigins) throws Exception {
         http.csrf(csrf->csrf.disable()).cors(cors->{})
@@ -36,7 +43,7 @@ public class RepairSecurityConfiguration {
                                 "/api/v1/repair/invitations/preview","/api/v1/repair/invitations/accept").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(resource->resource.bearerTokenResolver(request->
-                    "/api/v1/auth/logout".equals(request.getRequestURI()) ? null : new org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver().resolve(request))
+                    "/api/v1/auth/logout".equals(apiPath(request)) ? null : new org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver().resolve(request))
                     .jwt(jwt->jwt.decoder(token->{
                     Jwt decoded=decoder.decode(token);
                     if(!"access".equals(decoded.getClaimAsString("token_type"))) throw new BadJwtException("Access token required");
@@ -50,7 +57,8 @@ public class RepairSecurityConfiguration {
                 response.setHeader("Cache-Control","no-store");
                 response.setHeader("Referrer-Policy","no-referrer");
                 try {
-                    boolean cookieWrite=!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod()) && (request.getRequestURI().startsWith("/api/v1/auth/") || request.getRequestURI().equals("/api/v1/repair/invitations/accept"));
+                    String path = apiPath(request);
+                    boolean cookieWrite=!Set.of("GET","HEAD","OPTIONS").contains(request.getMethod()) && (path.startsWith(AUTH_PREFIX) || ACCEPT_INVITATION.equals(path));
                     if(cookieWrite){
                         String origin=request.getHeader("Origin");
                         boolean trusted=origin==null || Arrays.stream(trustedOrigins.split(",")).map(String::strip).anyMatch(origin::equals);
@@ -58,9 +66,15 @@ public class RepairSecurityConfiguration {
                             write(json,response,403,"CSRF_REJECTED","请求来源校验失败，请刷新页面重试");return;
                         }
                     }
-                    if("POST".equals(request.getMethod()) && (request.getRequestURI().startsWith("/api/v1/auth/") || request.getRequestURI().equals("/api/v1/repair/invitations/accept")))
-                        limiter.check("repair-auth-ip",request.getRemoteAddr(),protection.getAuthIpPerMinute(),Duration.ofMinutes(1));
-                    if(request.getRequestURI().equals("/api/v1/auth/send-code")) limiter.check("repair-code-ip",request.getRemoteAddr(),protection.getCodeIpPerMinute(),Duration.ofMinutes(1));
+                    if ("POST".equals(request.getMethod()) && (path.startsWith(AUTH_PREFIX) || publicInvitation(path))) {
+                        limiter.check("repair-auth-ip", request.getRemoteAddr(), protection.getAuthIpPerMinute(), MINUTE);
+                    }
+                    if ("/api/v1/auth/send-code".equals(path)) {
+                        limiter.check("repair-code-ip", request.getRemoteAddr(), protection.getCodeIpPerMinute(), MINUTE);
+                    }
+                    if (repairWrite(request, path)) {
+                        limiter.check("repair-write-ip", request.getRemoteAddr(), protection.getRepairWriteIpPerMinute(), MINUTE);
+                    }
                     chain.doFilter(request,response);
                 } catch(BusinessException ex) {
                     int status=ex.getErrorCode()==com.gaofeng.common.exception.ErrorCode.TOO_MANY_REQUESTS?429:503;
@@ -71,13 +85,18 @@ public class RepairSecurityConfiguration {
         },BearerTokenAuthenticationFilter.class);
         http.addFilterAfter(new OncePerRequestFilter() {
             @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws ServletException,IOException {
-                String uri=request.getRequestURI();
-                boolean business=(uri.startsWith("/api/v1/repair/") && !uri.equals("/api/v1/repair/invitations/accept") && !uri.equals("/api/v1/repair/invitations/preview")) || uri.equals("/api/v1/auth/me");
+                String path = apiPath(request);
+                boolean business = protectedRepairPath(path) || "/api/v1/auth/me".equals(path);
                 try {
                     var authentication=SecurityContextHolder.getContext().getAuthentication();
                     Jwt jwt=authentication!=null && authentication.getPrincipal() instanceof Jwt value?value:null;
-                    if(business) access.authenticated(jwt);
-                    else if(jwt!=null) sessions.authenticated(jwt);
+                    if (business) {
+                        var member = access.authenticated(jwt);
+                        if (repairWrite(request, path)) {
+                            limiter.check("repair-write-account", member.getUserId().toString(),
+                                    protection.getRepairWriteAccountPerMinute(), MINUTE);
+                        }
+                    } else if (jwt != null) sessions.authenticated(jwt);
                     chain.doFilter(request,response);
                 } catch(RepairException ex) { write(json,response,ex.getStatus(),ex.getCode(),ex.getMessage()); }
                 catch(org.springframework.dao.DataAccessException ex) { write(json,response,503,"SERVICE_UNAVAILABLE","身份服务暂不可用，请稍后重试"); }
@@ -85,6 +104,24 @@ public class RepairSecurityConfiguration {
         },BearerTokenAuthenticationFilter.class);
         return http.build();
     }
+    private static String apiPath(HttpServletRequest request) {
+        // Use the container's decoded path so URI encoding cannot skip the filter.
+        String pathInfo = request.getPathInfo();
+        return pathInfo == null ? request.getServletPath() : request.getServletPath() + pathInfo;
+    }
+
+    private static boolean publicInvitation(String path) {
+        return ACCEPT_INVITATION.equals(path) || PREVIEW_INVITATION.equals(path);
+    }
+
+    private static boolean protectedRepairPath(String path) {
+        return path.startsWith(REPAIR_PREFIX) && !publicInvitation(path);
+    }
+
+    private static boolean repairWrite(HttpServletRequest request, String path) {
+        return WRITE_METHODS.contains(request.getMethod()) && protectedRepairPath(path);
+    }
+
     @Bean CorsConfigurationSource corsConfigurationSource(@Value("${repair.cors-origins:http://localhost:5173}") String origins) {
         var config=new CorsConfiguration(); config.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::strip).toList());
         config.setAllowedMethods(List.of("GET","POST","PUT","PATCH","OPTIONS"));

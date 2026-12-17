@@ -6,6 +6,10 @@ import com.gaofeng.repair.access.mapper.AccessMapper;
 import com.gaofeng.repair.common.*;
 import com.gaofeng.user.domain.User;
 import com.gaofeng.user.service.UserService;
+import com.gaofeng.auth.verification.VerificationService;
+import com.gaofeng.auth.verification.VerificationScene;
+import com.gaofeng.common.exception.BusinessException;
+import com.gaofeng.common.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -26,6 +30,7 @@ public class InvitationService {
     private final UserService users;
     private final PasswordEncoder passwords;
     private final JsonSupport json;
+    private final VerificationService verification;
     @Transactional
     public InvitationCreated create(long actor,InvitationRequest request) {
         mapper.governanceLock();
@@ -60,13 +65,60 @@ public class InvitationService {
                 throw new RepairException(401,"INVITATION_LOGIN_REQUIRED","此邮箱已有账号，请先登录该账号后接受邀请");
             if(request.password()!=null && !request.password().isEmpty()) throw RepairException.invalid("已有账号请使用原密码，邀请不能重置密码");
             if(mapper.member(user.getId())!=null) throw new RepairException(409,"ALREADY_MEMBER","账号已经加入系统");
-        } else {
-            validatePassword(request.password());
-            user=users.createUser(User.builder().email(invitation.getEmail()).nickname(request.displayName().strip())
-                    .passwordHash(passwords.encode(request.password())).avatar("").tagsJson("[]").build());
+        }
+        return complete(invitation,user,request.displayName(),request.password());
+    }
+    @Transactional(readOnly=true)
+    public void requireRegistrationEmail(String rawEmail) {
+        String email=registrationEmail(rawEmail);
+        requireUnregistered(email);
+        registrationInvitation(mapper.pendingInvitationByEmail(email));
+    }
+    @Transactional
+    public ActivationResult register(MemberRegistrationRequest request) {
+        mapper.governanceLock();
+        String email=registrationEmail(request.email());
+        requireUnregistered(email);
+        Invitation invitation=registrationInvitation(mapper.lockPendingInvitationByEmail(email));
+        validatePassword(request.password());
+        if(request.displayName()==null || request.displayName().isBlank() || request.displayName().strip().length()>64)
+            throw RepairException.invalid("请输入姓名，不超过 64 字");
+        // Validate authorization before spending the one-time email proof.
+        members.validateStores(invitation.getRole(),Arrays.asList(json.read(invitation.getStoreIds(),String[].class)));
+        var proof=verification.verify(VerificationScene.REGISTER,email,request.code());
+        if(!proof.isSuccess()) throw new BusinessException(switch(proof.status()) {
+            case NOT_FOUND,EXPIRED -> ErrorCode.VERIFICATION_NOT_FOUND;
+            case TOO_MANY_ATTEMPTS -> ErrorCode.VERIFICATION_TOO_MANY_ATTEMPTS;
+            case MISMATCH -> ErrorCode.VERIFICATION_MISMATCH;
+            default -> ErrorCode.BAD_REQUEST;
+        });
+        return complete(invitation,null,request.displayName(),request.password());
+    }
+    private String registrationEmail(String raw) {
+        String email=raw==null?"":raw.strip().toLowerCase(Locale.ROOT);
+        if(email.length()>128 || !com.gaofeng.auth.util.IdentifierValidator.isValidEmail(email))
+            throw RepairException.invalid("请输入有效的工作邮箱");
+        return email;
+    }
+    private void requireUnregistered(String email) {
+        if(users.findByEmail(email).isPresent())
+            throw new RepairException(409,"ACCOUNT_ALREADY_REGISTERED","该邮箱已有账号，请直接登录或找回密码");
+    }
+    private Invitation registrationInvitation(Invitation invitation) {
+        if(invitation==null) throw new RepairException(403,"REGISTRATION_NOT_ALLOWED","请先联系总部添加此工作邮箱；添加后 72 小时内可注册");
+        valid(invitation);
+        if(invitation.getRole()==Role.HQ_ADMIN) throw RepairException.forbidden();
+        access.hq(invitation.getInviterId());
+        return invitation;
+    }
+    private ActivationResult complete(Invitation invitation,User user,String displayName,String password) {
+        if(user==null) {
+            validatePassword(password);
+            user=users.createUser(User.builder().email(invitation.getEmail()).nickname(displayName.strip())
+                    .passwordHash(passwords.encode(password)).avatar("").tagsJson("[]").build());
         }
         Member member=new Member(); member.setUserId(user.getId()); member.setRole(invitation.getRole()); member.setStatus("ACTIVE");
-        member.setDisplayName(request.displayName().strip()); member.setContactPhone("");
+        member.setDisplayName(displayName.strip()); member.setContactPhone("");
         List<String> stores=Arrays.asList(json.read(invitation.getStoreIds(),String[].class));
         List<Long> checked=members.validateStores(member.getRole(),stores);
         mapper.insertMember(member);

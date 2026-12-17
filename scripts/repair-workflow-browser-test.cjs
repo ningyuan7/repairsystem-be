@@ -12,13 +12,13 @@ const server=http.createServer((req,res)=>{
 let browser;
 async function waitLayout(page){await page.waitForFunction(()=>{const s=document.querySelector('.repair-sidebar'),d=document.querySelector('.ant-drawer-open .ant-drawer-content-wrapper');return(innerWidth>=992||!s||s.getBoundingClientRect().width<1)&&(!d||d.getBoundingClientRect().right<=innerWidth+1)});}
 async function choose(page,label,text){await page.getByLabel(label,{exact:true}).press('ArrowDown');await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText(text,{exact:true}).click();}
-async function signIn(page,email){await page.getByLabel('工作邮箱').fill(email);await page.getByLabel('密码',{exact:true}).fill('FixtureOnly3579!');await page.locator('button[type="submit"]').click();}
+async function signIn(page,email){if(!(await page.getByRole('dialog',{name:'登录工作台',exact:true}).isVisible()))await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('工作邮箱').fill(email);await page.getByLabel('密码',{exact:true}).fill('FixtureOnly3579!');await page.locator('button[type="submit"]').click();}
 async function saveAction(page,name){await page.getByRole('button',{name,exact:true}).click();const dialog=page.getByRole('dialog',{name,exact:true});if(name==='审核通过')await choose(page,'处理方案','直接维修 · 无需采购');await dialog.getByRole('button',{name:'确认保存',exact:true}).click();await dialog.waitFor({state:'hidden'});}
 (async()=>{
  await new Promise(resolve=>server.listen(4877,'127.0.0.1',resolve));browser=await chromium.launch({headless:true});
  const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();page.setDefaultTimeout(12000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('http://127.0.0.1:4877/tickets');await page.getByLabel('工作邮箱').fill('hq@repair.example');await page.getByLabel('密码',{exact:true}).fill('FixtureOnly3579!');await page.locator('button[type="submit"]').click();
+ await page.goto('http://127.0.0.1:4877/tickets');await signIn(page,'hq@repair.example');
  await page.getByRole('heading',{name:'工单工作台',exact:true}).waitFor();await page.getByRole('button',{name:'完整维修主线',exact:true}).waitFor();
  await page.screenshot({path:path.join(out,'tickets-desktop.png'),fullPage:true});
  await page.getByRole('button',{name:'完整维修主线',exact:true}).click();await page.getByRole('heading',{name:'完整维修主线',exact:true}).waitFor();
@@ -34,7 +34,7 @@ async function saveAction(page,name){await page.getByRole('button',{name,exact:t
  const assetDialog=page.getByRole('dialog',{name:'新增设施台账',exact:true});await assetDialog.getByRole('button',{name:'保存',exact:true}).click();await assetDialog.waitFor({state:'hidden'});await page.getByText('UI-FREEZER',{exact:true}).waitFor();
  const managerContext=await browser.newContext({viewport:{width:390,height:844}}),manager=await managerContext.newPage();manager.setDefaultTimeout(12000);manager.on('pageerror',e=>errors.push(e.message));
  await manager.goto('http://127.0.0.1:4877/tickets/new');await signIn(manager,'a@workflow.example');await manager.getByRole('dialog',{name:'提交门店报修',exact:true}).waitFor();
- await choose(manager,'故障设施','前厅制冰机 · UI-FREEZER · 前厅吧台');await choose(manager,'报修分类','制冷设备');await manager.getByLabel('故障标题',{exact:true}).fill('浏览器制冰机报修');await manager.getByLabel('故障描述',{exact:true}).fill('制冰机停止制冰，已关闭电源并安排临时采购冰块，请检查供水与制冷组件。');await manager.getByLabel('联系电话',{exact:true}).fill('13000000001');
+ await choose(manager,'故障设施','前厅制冰机 · UI-FREEZER · 前厅吧台');await manager.getByLabel('维修类别',{exact:true}).fill('制冷设备');await manager.getByLabel('故障标题',{exact:true}).fill('浏览器制冰机报修');await manager.getByLabel('故障描述',{exact:true}).fill('制冰机停止制冰，已关闭电源并安排临时采购冰块，请检查供水与制冷组件。');await manager.getByLabel('联系电话',{exact:true}).fill('13000000001');
  const fixture={name:'synthetic.png',mimeType:'image/png',buffer:fs.readFileSync(path.join(out,'sample.png'))};await manager.getByLabel('选择维修图片',{exact:true}).setInputFiles(fixture);await manager.locator('.upload-preview').waitFor();
  await waitLayout(manager);await manager.screenshot({path:path.join(out,'new-report-mobile.png'),fullPage:true});
  await manager.getByRole('dialog',{name:'提交门店报修',exact:true}).getByRole('button',{name:'提交报修',exact:true}).click();await manager.waitForURL(/\/tickets\/\d+$/);const ticketId=new URL(manager.url()).pathname.split('/').pop();await manager.getByRole('heading',{name:'浏览器制冰机报修',exact:true}).waitFor();
@@ -45,7 +45,7 @@ async function saveAction(page,name){await page.getByRole('button',{name,exact:t
  await manager.locator('.ant-drawer-open').getByRole('button',{name:'刷新'}).click();await saveAction(manager,'验收通过');await manager.getByText(/WX\d+ · 已完成/).waitFor();await waitLayout(manager);await manager.screenshot({path:path.join(out,'completed-report-mobile.png'),fullPage:true});
  // Switch accounts on a HQ-only page; a store member must land directly on the authorized workbench.
  await page.goto('http://127.0.0.1:4877/hq/members');await page.getByRole('heading',{name:'成员与权限',exact:true}).waitFor();
- await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByRole('heading',{name:'登录工作台',exact:true}).waitFor();assert.equal(new URL(page.url()).pathname,'/');
+ await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByRole('heading',{name:'门店维修工作台',exact:true}).waitFor();assert.equal(new URL(page.url()).pathname,'/');
  await page.goto('http://127.0.0.1:4877/hq/members');const forbiddenRequests=[];page.on('request',request=>{if(new URL(request.url()).pathname==='/api/v1/repair/members')forbiddenRequests.push(request.url());});
  await signIn(page,'a@workflow.example');await page.waitForURL('http://127.0.0.1:4877/');await page.getByRole('heading',{name:'欢迎，测试成员',exact:true}).waitFor();await page.getByRole('button',{name:'提交报修',exact:true}).waitFor();assert.deepEqual(forbiddenRequests,[]);
  await page.goto('http://127.0.0.1:4877/hq/reports');await page.waitForURL('http://127.0.0.1:4877/');assert.equal(await page.getByText('当前身份无法访问此页面',{exact:true}).count(),0);

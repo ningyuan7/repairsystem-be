@@ -12,6 +12,7 @@ public class Ticket {
     private Long replacementAssetId;
     private Long categoryId;
     private String categoryName;
+    private String reportedCategory;
     private String title;
     private String description;
     private String facilitySnapshot;

@@ -53,6 +53,10 @@ mybatis:
   mapper-locations: classpath:mapper/UserMapper.xml,classpath:mapper/LoginLogMapper.xml,classpath:mapper/repair/*.xml
   configuration:
     map-underscore-to-camel-case: true
+app:
+  protection:
+    repair-write-ip-per-minute: ${REPAIR_WRITE_IP_PER_MINUTE:300}
+    repair-write-account-per-minute: ${REPAIR_WRITE_ACCOUNT_PER_MINUTE:60}
 auth:
   jwt:
     issuer: repair-system
@@ -60,6 +64,15 @@ auth:
     private-key: ${REPAIR_JWT_PRIVATE_KEY:file:./config/keys/private.pem}
     public-key: ${REPAIR_JWT_PUBLIC_KEY:file:./config/keys/public.pem}
 repair:
+  storage:
+    backend: ${REPAIR_STORAGE_BACKEND:LOCAL}
+    oss:
+      endpoint: ${REPAIR_OSS_ENDPOINT:}
+      region: ${REPAIR_OSS_REGION:}
+      bucket: ${REPAIR_OSS_BUCKET:}
+      access-key-id: ${REPAIR_OSS_ACCESS_KEY_ID:}
+      access-key-secret: ${REPAIR_OSS_ACCESS_KEY_SECRET:}
+      prefix: ${REPAIR_OSS_PREFIX:repair-private/}
   auth:
     cookie-secure: ${REPAIR_AUTH_COOKIE_SECURE:true}
     cookie-same-site: ${REPAIR_AUTH_COOKIE_SAME_SITE:Lax}

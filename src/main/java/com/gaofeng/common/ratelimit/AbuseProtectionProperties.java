@@ -10,6 +10,8 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("app.protection")
 public class AbuseProtectionProperties {
     @Min(1) private int authIpPerMinute = 30;
+    @Min(1) private int repairWriteIpPerMinute = 300;
+    @Min(1) private int repairWriteAccountPerMinute = 60;
     @Min(1) private int codeIpPerMinute = 5;
     @Min(1) private int loginAccountPerTenMinutes = 10;
     @Min(1) private int uploadPerMinute = 60;

@@ -37,7 +37,10 @@ public class RepairAuthController {
         static BrowserToken of(TokenResponse token){return new BrowserToken(token.accessToken(),token.accessTokenExpiresAt(),token.refreshTokenExpiresAt());}
     }
     public record LoginResult(Identity user,BrowserToken token) {}
-    @PostMapping("/register") public void register() { throw new RepairException(403,"REGISTRATION_DISABLED","内部系统不开放注册，请联系总部邀请"); }
+    @PostMapping("/register") public ResponseEntity<com.gaofeng.repair.access.api.dto.AccessDtos.ActivationResult> register(
+            @Valid @RequestBody com.gaofeng.repair.access.api.dto.AccessDtos.MemberRegistrationRequest request) {
+        return ResponseEntity.status(201).body(invitations.register(request));
+    }
     @PostMapping("/login") public LoginResult login(@Valid @RequestBody LoginRequest request,@RequestHeader(value="X-Repair-Invitation",required=false) String invitation,HttpServletRequest http,HttpServletResponse servletResponse) {
         long userId=requireMember(request.identifierType(),request.identifier(),invitation);
         AuthResponse response=flow.login(userId,request,new ClientInfo(http.getRemoteAddr(),http.getHeader("User-Agent")));
@@ -71,7 +74,11 @@ public class RepairAuthController {
         catch(JwtException ignored){/* Invalid/expired credentials cannot name an authenticated session. */}
     }
     @PostMapping("/send-code") public SendCodeResponse code(@Valid @RequestBody SendCodeRequest request) {
-        if(request.scene()==VerificationScene.REGISTER) throw new RepairException(403,"REGISTRATION_DISABLED","不开放注册验证码");
+        if(request.scene()==VerificationScene.REGISTER) {
+            if(request.identifierType()!=IdentifierType.EMAIL) throw RepairException.invalid("当前仅支持工作邮箱注册");
+            invitations.requireRegistrationEmail(request.identifier());
+            return auth.sendCode(request);
+        }
         if(request.scene()!=VerificationScene.RESET_PASSWORD) throw new RepairException(403,"VERIFICATION_SCENE_DISABLED","邮件验证码仅用于注册验证或找回密码");
         requireMember(request.identifierType(),request.identifier(),null); return auth.sendCode(request);
     }

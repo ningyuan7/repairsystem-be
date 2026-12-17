@@ -13,11 +13,12 @@ public final class TicketDtos {
     public record Snapshot(String storeName,String facilityName,String zone,String assetCode,String brand,String model,String serialNumber) {}
     public record CreateTicket(@NotBlank @Pattern(regexp="[1-9][0-9]{0,17}") String storeId,
                                 @Pattern(regexp="[1-9][0-9]{0,17}") String assetId,
-                                @NotBlank @Pattern(regexp="[1-9][0-9]{0,17}") String categoryId,
+                                @Pattern(regexp="[1-9][0-9]{0,17}") String categoryId,
                                 @NotBlank @Size(max=100) String title,@NotBlank @Size(max=2000) String description,
                                 @Size(max=128) String facilityName,@Size(max=128) String zone,@Size(max=128) String brand,@Size(max=128) String model,
                                 @NotBlank @Size(max=64) String contactName,@NotBlank @Size(max=32) String contactPhone,
-                                @NotNull Priority priority,@NotNull @Size(max=6) List<@NotBlank @Pattern(regexp="[a-fA-F0-9-]{36}") String> attachmentIds) {}
+                                @NotNull Priority priority,@NotNull @Size(max=6) List<@NotBlank @Pattern(regexp="[a-fA-F0-9-]{36}") String> attachmentIds,
+                                @Size(max=128) String categoryName) {}
     public record Command(@NotNull @Min(0) Integer expectedVersion,@Size(max=500) String reason,@Size(max=1000) String note,
                            Boolean procurementRequired,ResolutionPlan resolutionPlan,Priority priority,
                            @Pattern(regexp="[1-9][0-9]{0,17}") String engineerId,@Pattern(regexp="[1-9][0-9]{0,17}") String assetId,

@@ -1,9 +1,11 @@
 package com.gaofeng.repair.common;
 
 import com.gaofeng.common.exception.BusinessException;
+import com.gaofeng.common.ratelimit.RateLimitException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -39,7 +41,11 @@ public class RepairErrors {
             case SERVICE_UNAVAILABLE -> 503;
             default -> 400;
         };
-        return ResponseEntity.status(status).body(body(ex.getErrorCode().getCode(),ex.getMessage()));
+        var response = ResponseEntity.status(status);
+        if (ex instanceof RateLimitException limited) {
+            response.header(HttpHeaders.RETRY_AFTER, Long.toString(limited.getRetryAfterSeconds()));
+        }
+        return response.body(body(ex.getErrorCode().getCode(),ex.getMessage()));
     }
     @ExceptionHandler(MethodArgumentNotValidException.class) ResponseEntity<Error> validation(MethodArgumentNotValidException ex) {
         return ResponseEntity.badRequest().body(body("BAD_REQUEST",ex.getBindingResult().getFieldErrors().stream().findFirst().map(e->e.getDefaultMessage()).orElse("请求参数错误")));
