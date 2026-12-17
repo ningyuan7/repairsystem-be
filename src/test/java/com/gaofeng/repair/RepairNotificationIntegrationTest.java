@@ -38,8 +38,16 @@ class RepairNotificationIntegrationTest {
         var legacy=org.flywaydb.core.Flyway.configure().configuration(app.getBean(org.flywaydb.core.Flyway.class).getConfiguration())
                 .dataSource(environment.getRequiredProperty("spring.datasource.url").replace(database,legacyDatabase),environment.getRequiredProperty("spring.datasource.username"),environment.getRequiredProperty("spring.datasource.password")).target("7").load();
         legacy.migrate();
-        for(String table:List.of("users","repair_members","repair_stores","repair_member_stores","repair_categories","repair_assets","repair_tickets","repair_ticket_events","repair_notifications"))
-            db.update("INSERT INTO "+legacyDatabase+"."+table+" SELECT * FROM "+table);
+        for(String table:List.of("users","repair_members","repair_stores","repair_member_stores","repair_categories","repair_assets","repair_tickets","repair_ticket_events","repair_notifications")) {
+            // Copy only the columns in the V007 target schema; newer columns are added by Flyway.
+            String columns=db.queryForList("""
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_schema=? AND table_name=? ORDER BY ordinal_position
+                    """,String.class,legacyDatabase,table).stream()
+                    .map(column->"`"+column.replace("`","``")+"`")
+                    .collect(java.util.stream.Collectors.joining(","));
+            db.update("INSERT INTO "+legacyDatabase+"."+table+" ("+columns+") SELECT "+columns+" FROM "+table);
+        }
         String[] states={"QUEUED","RUNNING","FAILED","SUCCEEDED"};
         for(int i=0;i<4;i++)db.update("INSERT INTO "+legacyDatabase+".repair_delivery_jobs(notification_id,channel,status) VALUES(?,'EMAIL',?)",legacyJobs.get(i),states[i]);
         org.flywaydb.core.Flyway.configure().configuration(legacy.getConfiguration()).target(org.flywaydb.core.api.MigrationVersion.LATEST).load().migrate();

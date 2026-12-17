@@ -5,6 +5,7 @@ import java.util.List;
 public interface AssetMapper {
     List<Category> categories(boolean all);
     Category category(long id);
+    Category storeReportedCategory();
     Category lockCategory(long id);
     void insertCategory(Category category);
     int updateCategory(Category category);

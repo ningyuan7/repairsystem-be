@@ -29,6 +29,7 @@ public class TicketService {
     private final com.gaofeng.repair.cache.mapper.EngineerCacheMapper cacheDirectory;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final AssetMapper assets;
+    private final TicketCategoryResolver categories;
     private final AccessMapper directory;
     private final RepairAccess access;
     private final AssetService assetAccess;
@@ -43,8 +44,7 @@ public class TicketService {
         long storeId=Long.parseLong(body.storeId()); assetAccess.visibleStore(member,storeId);
         Store store=directory.store(storeId); if(store==null) throw RepairException.missing();
         if(!"ACTIVE".equals(store.getStatus())) throw RepairException.invalid("门店已经停用，不能提交新的报修");
-        var category=assets.category(Long.parseLong(body.categoryId()));
-        if(category==null || !"ACTIVE".equals(category.getStatus())) throw RepairException.invalid("报修分类不存在或已停用");
+        var category=categories.resolve(body.categoryName(),body.categoryId());
         Asset asset=null; Snapshot snapshot;
         if(body.assetId()!=null) {
             asset=assets.lockAsset(Long.parseLong(body.assetId()));
@@ -56,8 +56,11 @@ public class TicketService {
             snapshot=new Snapshot(store.getName(),body.facilityName().strip(),body.zone().strip(),null,body.brand(),body.model(),null);
         }
         Ticket ticket=new Ticket(); ticket.setTicketNo(UUID.randomUUID().toString().replace("-","")); ticket.setStoreId(storeId); ticket.setReporterId(actor);
-        ticket.setAssetId(asset==null?null:asset.getId()); ticket.setCategoryId(category.getId()); ticket.setTitle(body.title().strip());
+
+        ticket.setAssetId(asset==null?null:asset.getId()); ticket.setCategoryId(category.id()); ticket.setReportedCategory(category.name()); ticket.setTitle(body.title().strip());
+
         ticket.setDescription(body.description().strip()); ticket.setFacilitySnapshot(json.write(snapshot)); ticket.setContactName(body.contactName().strip());
+
         ticket.setContactPhone(body.contactPhone().strip()); ticket.setPriority(body.priority().name()); ticket.setStatus(TicketStatus.SUBMITTED); ticket.setSubmittedAt(Instant.now());
         mapper.insert(ticket); ticket.setTicketNo("WX"+ticket.getId()); mapper.setTicketNo(ticket.getId(),ticket.getTicketNo());
         if(asset!=null) { occupy(asset.getId(),ticket.getId()); assets.updateHealth(asset.getId(),"FAULTY"); }

@@ -35,6 +35,10 @@ services/ocr/    可选本地 OCR 推理服务
 
 接口合同为 [OpenAPI](docs/repair-system/openapi.json)。打包后执行 `powershell -File scripts/generate-repair-openapi.ps1` 离线生成，接口变更时同步前端合同快照。
 
+登录页支持工作邮箱注册：总部先添加邮箱和角色/门店授权，成员验证邮箱并设置密码后自动登录，无需邀请码。需要配置真实 SMTP；注册资格有效期72小时。原邀请链接保留兼容。线上更新见 [注册功能更新](deploy/ubuntu22/registration-update.md)，不重新初始化数据库。
+
+图片存储支持 LOCAL / 阿里云 OSS：服务端写入私有对象，仍通过当前用户权限读取；切换后旧本地图片继续可用。启用与验证见 [OSS 配置](deploy/ubuntu22/oss-setup.md)。HTTP IP 测试环境的上传摘要有兼容实现，不依赖 SubtleCrypto。
+
 ## 测试与上传
 
 普通 `mvn verify` 不需要前端、数据库或 Redis。完整集成测试使用 REPAIR_TEST_* 或 config/repair-test.yml，只操作隔离测试库。浏览器联调是可选项：先独立构建前端，再设置 REPAIR_FRONTEND_DIST 为它的 dist 绝对路径；详见 [独立项目说明](docs/standalone-project.md)。

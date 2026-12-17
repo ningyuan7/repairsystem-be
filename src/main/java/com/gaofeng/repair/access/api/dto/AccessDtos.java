@@ -22,6 +22,10 @@ public final class AccessDtos {
     public record AcceptInvitation(@NotBlank @Size(max=256) String token,@NotBlank @Size(max=64) String displayName,
                                    @Size(max=128) String password) {}
     public record ActivationResult(Long userId,String message) {}
+    public record MemberRegistrationRequest(@NotBlank @Email @Size(max=128) String email,
+                                            @NotBlank @Pattern(regexp="[0-9]{6}") String code,
+                                            @NotBlank @Size(max=64) String displayName,
+                                            @NotBlank @Size(max=128) String password) {}
     public record AccessRequest(@NotNull @Min(0) Integer expectedVersion,@NotNull Role role,
                                 @NotNull @Size(max=100) List<@NotBlank @Pattern(regexp="[1-9][0-9]{0,17}") String> storeIds,
                                 @NotBlank @Size(max=500) String reason) {}

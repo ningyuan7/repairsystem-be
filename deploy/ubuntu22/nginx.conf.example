@@ -1,0 +1,65 @@
+# Install under sites-available, included inside Ubuntu Nginx's http {}.
+# Replace REPLACE_DOMAIN and install the certificate before nginx -t/reload.
+# Use direct Internet -> Nginx -> loopback Java; revisit trust rules for a CDN/LB.
+log_format repair_no_query '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+                          '$status $body_bytes_sent $request_time';
+
+server {
+    listen 80;
+    server_name REPLACE_DOMAIN;
+    access_log /var/log/nginx/repair-access.log repair_no_query;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/repair-acme;
+    }
+    location / { return 301 https://REPLACE_DOMAIN$request_uri; }
+}
+
+server {
+    listen 443 ssl;
+    server_name REPLACE_DOMAIN;
+    ssl_certificate /etc/repair/tls/fullchain.pem;
+    ssl_certificate_key /etc/repair/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    root /opt/repair/current/frontend;
+    index index.html;
+    client_max_body_size 6m;
+    access_log /var/log/nginx/repair-access.log repair_no_query;
+    error_log /var/log/nginx/repair-error.log warn;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Content-Type-Options nosniff always;
+    gzip on;
+    gzip_vary on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    location /api/ {
+        # No URI suffix: preserve /api/v1 when forwarding.
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Port $server_port;
+        proxy_set_header Forwarded "";
+        proxy_set_header Connection "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+        proxy_intercept_errors off;
+    }
+    location = /api { return 404; }
+    location ^~ /actuator { return 404; }
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/repair-acme;
+    }
+    location ~ /\. { deny all; }
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+    }
+    location / {
+        expires -1;
+        try_files $uri $uri/ /index.html;
+    }
+}

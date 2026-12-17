@@ -1,0 +1,2 @@
+CREATE INDEX ix_repair_invitation_email_pending
+ON repair_invitations(email,consumed_at,created_at);

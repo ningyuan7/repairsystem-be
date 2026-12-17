@@ -25,6 +25,8 @@ public interface AccessMapper {
     void insertInvitation(Invitation invitation);
     Invitation invitation(String tokenHash);
     Invitation lockInvitation(String tokenHash);
+    Invitation pendingInvitationByEmail(String email);
+    Invitation lockPendingInvitationByEmail(String email);
     void consumeInvitation(String id);
     void audit(@Param("actor") long actor, @Param("action") String action, @Param("type") String type,
                @Param("id") String id, @Param("requestId") String requestId, @Param("summary") String summary);

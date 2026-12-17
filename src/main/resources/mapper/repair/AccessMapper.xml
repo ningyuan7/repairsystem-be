@@ -21,6 +21,8 @@
  <insert id="insertInvitation">INSERT INTO repair_invitations(id,email,role,store_ids,token_hash,expires_at,inviter_id) VALUES(#{id},#{email},#{role},#{storeIds},#{tokenHash},#{expiresAt},#{inviterId})</insert>
  <select id="invitation" resultType="com.gaofeng.repair.access.domain.Invitation">SELECT * FROM repair_invitations WHERE token_hash=#{tokenHash}</select>
  <select id="lockInvitation" resultType="com.gaofeng.repair.access.domain.Invitation">SELECT * FROM repair_invitations WHERE token_hash=#{tokenHash} FOR UPDATE</select>
+ <select id="pendingInvitationByEmail" resultType="com.gaofeng.repair.access.domain.Invitation">SELECT * FROM repair_invitations WHERE email=#{email} AND consumed_at IS NULL AND expires_at&gt;UTC_TIMESTAMP(3) ORDER BY created_at DESC,id DESC LIMIT 1</select>
+ <select id="lockPendingInvitationByEmail" resultType="com.gaofeng.repair.access.domain.Invitation">SELECT * FROM repair_invitations WHERE email=#{email} AND consumed_at IS NULL AND expires_at&gt;UTC_TIMESTAMP(3) ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE</select>
  <update id="consumeInvitation">UPDATE repair_invitations SET consumed_at=UTC_TIMESTAMP(3),version=version+1 WHERE id=#{id} AND consumed_at IS NULL</update>
  <insert id="audit">INSERT INTO repair_audit_logs(actor_id,action,resource_type,resource_id,request_id,summary) VALUES(#{actor},#{action},#{type},#{id},#{requestId},#{summary})</insert>
  <select id="idempotency" resultType="com.gaofeng.repair.access.domain.IdempotencyRecord">SELECT request_hash,response_json,http_status,auth_version FROM repair_idempotency_records WHERE user_id=#{userId} AND operation=#{operation} AND idempotency_key=#{key} AND expires_at>UTC_TIMESTAMP(3)</select>

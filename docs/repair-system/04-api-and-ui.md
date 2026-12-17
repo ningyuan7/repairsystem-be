@@ -174,7 +174,7 @@ purpose=FAULT/ORDER_SCREENSHOT/WORK_RECORD/RESULT/RECEIPT/AVATAR。FAULT 在提�
 | 409 | EXISTING_ACCOUNT_LOGIN_REQUIRED | 先登录已有账号，再接受匹配邮箱的邀请 |
 | 413 | FILE_TOO_LARGE | 更换小于 5 MiB 的图片 |
 | 422 | PURCHASE_FIELDS_INCOMPLETE / EXPORT_LIMIT_EXCEEDED | 补齐人工确认字段或缩小导出范围 |
-| 429 | TOO_MANY_REQUESTS | 使用 Retry-After 提示等待 |
+| 429 | TOO_MANY_REQUESTS | 按 Retry-After（秒）等待；重试原操作沿用原 Idempotency-Key |
 | 503 | OCR_NOT_CONFIGURED / OCR_UNAVAILABLE / STORAGE_UNAVAILABLE | 保留表单；OCR 可切换手填，上传失败可重试 |
 
 错误码需在 GlobalExceptionHandler 和安全异常入口中统一映射。OCR 异步失败通过 job.status/errorCode 返回 200 的任务查询 DTO；503 用于不能接受任务等同步错误，不混淆任务失败与查询失败。

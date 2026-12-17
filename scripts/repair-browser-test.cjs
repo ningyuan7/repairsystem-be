@@ -24,6 +24,8 @@ const server = http.createServer((req, res) => {
 const results = [];
 let browser;
 async function login(page, email, password) {
+  if (!(await page.getByRole('dialog', { name: '登录工作台', exact: true }).isVisible()))
+    await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByLabel('工作邮箱').fill(email);
   await page.getByLabel('密码', { exact: true }).fill(password);
   await page.locator('button[type="submit"]').click();
@@ -46,7 +48,8 @@ async function screenshot(page, name) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://127.0.0.1:4877');
-  await page.getByRole('heading', { name: '登录工作台' }).waitFor();
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('dialog', { name: '登录工作台', exact: true }).waitFor();
   await screenshot(page, 'login-desktop');
   await login(page, 'hq@repair.example', 'wrong-password');
   await page.getByRole('alert').filter({ hasText: '登录凭证错误' }).waitFor();
@@ -90,12 +93,15 @@ async function screenshot(page, name) {
   await page.getByLabel('邀请邮箱').fill('browser-engineer@repair.example');
   await page.getByLabel('业务角色').press('ArrowDown');
   await page.getByTitle('维修工程师', { exact: true }).click();
-  await page.getByRole('button', { name: '生成邀请链接' }).click();
-  await page.getByRole('dialog', { name: '邀请链接已生成' }).waitFor();
-  const activation = await page.getByRole('textbox', { name: '邀请链接', exact: true }).inputValue();
-  assert.match(activation, /\/activate#token=/);
+  const invitationResponse = page.waitForResponse(r => r.url().endsWith('/repair/invitations') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: '允许此邮箱注册' }).click();
+  const createdInvitation = await (await invitationResponse).json();
+  await page.getByRole('dialog', { name: '工作邮箱已添加' }).waitFor();
+  const registration = await page.getByRole('textbox', { name: '注册链接', exact: true }).inputValue();
+  assert.match(registration, /\/register$/);
+  const activation = new URL(createdInvitation.activationPath, page.url()).href;
   await page.getByRole('button', { name: /^完\s*成$/ }).click();
-  await page.getByRole('dialog', { name: '邀请链接已生成' }).waitFor({ state: 'hidden' });
+  await page.getByRole('dialog', { name: '工作邮箱已添加' }).waitFor({ state: 'hidden' });
   await screenshot(page, 'members-desktop');
 
   const engineer = await browser.newContext({ viewport: { width: 390, height: 844 } });

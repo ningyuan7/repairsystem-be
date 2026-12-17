@@ -10,6 +10,12 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import com.gaofeng.common.ratelimit.RedisRateLimiter;
+import java.time.Duration;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -36,6 +42,18 @@ class RepairIdentityIntegrationTest {
     static final String PASSWORD="FixtureOnly3579!";
     record Result(int status,JsonNode body,String requestId,HttpHeaders headers) {
         Result(int status,JsonNode body,String requestId){this(status,body,requestId,HttpHeaders.of(Map.of(),(a,b)->true));}
+    }
+    @TestConfiguration(proxyBeanMethods = false)
+    static class IsolatedRateLimiter {
+        @Bean @Primary RedisRateLimiter testRateLimiter(StringRedisTemplate redis) {
+            // Separate windows for apps with different temporary DBs but identical fixture member IDs and peer IPs.
+            String namespace = database + ":";
+            return new RedisRateLimiter(redis) {
+                @Override public void check(String bucket, String subject, int limit, Duration window) {
+                    super.check(namespace + bucket, subject, limit, window);
+                }
+            };
+        }
     }
     @BeforeAll static void prepare() throws Exception { prepareWith(Map.of()); }
     @SuppressWarnings("unchecked") static void prepareWith(Map<String,Object> overrides,Class<?>... sources) throws Exception {
@@ -85,6 +103,7 @@ class RepairIdentityIntegrationTest {
         defaults.put("app.protection.auth-ip-per-minute",1000); defaults.put("app.protection.login-account-per-ten-minutes",1000);
         defaults.put("repair.workers.enabled",false); defaults.putAll(overrides);
         SpringApplication application=new SpringApplication(RepairApplication.class);
+        application.addPrimarySources(List.of(IsolatedRateLimiter.class));
         application.addPrimarySources(Arrays.asList(sources));
         application.setDefaultProperties(defaults);
         // Command-line properties override repair.yml defaults; no credentials are printed.
@@ -137,7 +156,7 @@ class RepairIdentityIntegrationTest {
         assertThat(beanTypes).noneMatch(name->name.startsWith("org.springframework.kafka.") || name.startsWith("co.elastic.clients.") || name.equals("com.gaofeng.auth.api.AuthController"));
         assertThat(app.getBean(Flyway.class).migrate().migrationsExecuted).isZero();
         assertThat(request("GET","/api/v1/repair/session",null,null,null).status).isEqualTo(401);
-        assertThat(request("POST","/api/v1/auth/register",Map.of(),null,null).body.path("code").asText()).isEqualTo("REGISTRATION_DISABLED");
+        assertThat(request("POST","/api/v1/auth/register",Map.of(),null,null).status).isEqualTo(400);
         assertThat(request("GET","/api/v1/campus/me",null,hq,null).status).isEqualTo(404);
     }
     @Test @Order(2) void invitationScopeOneTimeUseAndTokenPrivacy() throws Exception {

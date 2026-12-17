@@ -3,7 +3,7 @@
   "info" : {
     "title" : "门店设施报修 API",
     "version" : "1.0.0",
-    "description" : "阶段 1–6 实现合同。内部受邀成员访问，私有图片不提供匿名直链；OCR 默认关闭；业务通知仅站内，SMTP 仅用于注册验证/找回密码（当前邀请制不开放注册）。以代码和 04-api-and-ui.md 的业务校验为准。"
+    "description" : "阶段 1–6 实现合同。内部受邀成员访问，私有图片不提供匿名直链；OCR 默认关闭；业务通知仅站内，SMTP 仅用于注册验证/找回密码（已添加工作邮箱可验证注册）。以代码和 04-api-and-ui.md 的业务校验为准。"
   },
   "servers" : [ {
     "url" : "/api/v1"
@@ -312,6 +312,16 @@
         "tags" : [ "access" ],
         "operationId" : "RepairAuthController_register",
         "summary" : "RepairAuthController · register",
+        "requestBody" : {
+          "required" : true,
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AccessDtos_MemberRegistrationRequest"
+              }
+            }
+          }
+        },
         "parameters" : [ {
           "name" : "X-Repair-CSRF",
           "in" : "header",
@@ -323,6 +333,23 @@
           "description" : "浏览器 AJAX 专用头；Origin 必须精确匹配允许的前端来源。"
         } ],
         "responses" : {
+          "201" : {
+            "description" : "成功",
+            "headers" : {
+              "X-Request-Id" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AccessDtos_ActivationResult"
+                }
+              }
+            }
+          },
           "400" : {
             "$ref" : "#/components/responses/Error"
           },
@@ -5930,6 +5957,33 @@
         },
         "required" : [ "email", "role", "storeIds" ]
       },
+      "AccessDtos_MemberRegistrationRequest" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "minLength" : 0,
+            "maxLength" : 128
+          },
+          "code" : {
+            "type" : "string",
+            "minLength" : 1,
+            "pattern" : "[0-9]{6}"
+          },
+          "displayName" : {
+            "type" : "string",
+            "minLength" : 0,
+            "maxLength" : 64
+          },
+          "password" : {
+            "type" : "string",
+            "minLength" : 0,
+            "maxLength" : 128
+          }
+        },
+        "required" : [ "email", "code", "displayName", "password" ]
+      },
       "AccessDtos_MemberView" : {
         "type" : "object",
         "additionalProperties" : false,
@@ -8132,8 +8186,8 @@
         "properties" : {
           "scene" : {
             "type" : "string",
-            "enum" : [ "RESET_PASSWORD" ],
-            "description" : "当前邀请制仅开放找回密码验证码；REGISTER 返回 REGISTRATION_DISABLED，LOGIN 返回 VERIFICATION_SCENE_DISABLED。"
+            "enum" : [ "REGISTER", "RESET_PASSWORD" ],
+            "description" : "REGISTER 仅允许总部已添加且未过期的工作邮箱；RESET_PASSWORD 用于已有成员；LOGIN 不支持邮件验证码。"
           },
           "identifierType" : {
             "type" : "string",
@@ -8296,8 +8350,8 @@
           },
           "categoryId" : {
             "type" : "string",
-            "minLength" : 1,
-            "pattern" : "[1-9][0-9]{0,17}"
+            "pattern" : "[1-9][0-9]{0,17}",
+            "nullable" : true
           },
           "title" : {
             "type" : "string",
@@ -8356,9 +8410,15 @@
             },
             "minItems" : 0,
             "maxItems" : 6
+          },
+          "categoryName" : {
+            "type" : "string",
+            "minLength" : 0,
+            "maxLength" : 128,
+            "nullable" : true
           }
         },
-        "required" : [ "storeId", "categoryId", "title", "description", "contactName", "contactPhone", "priority", "attachmentIds" ]
+        "required" : [ "storeId", "title", "description", "contactName", "contactPhone", "priority", "attachmentIds" ]
       },
       "TicketDtos_EventPayload" : {
         "type" : "object",

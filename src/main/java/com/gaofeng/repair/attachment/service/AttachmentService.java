@@ -15,6 +15,9 @@ import com.gaofeng.repair.procurement.domain.PurchaseStatus;
 import com.gaofeng.repair.procurement.mapper.ProcurementMapper;
 import com.gaofeng.storage.ImageSanitizer;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -34,12 +37,18 @@ public class AttachmentService {
     private final IdempotencyService idempotency;
     private final ProcurementMapper purchases;
     private final Path root;
+    private final String backend;
+    private final RemotePrivateStorage remote;
     private final ImageSanitizer sanitizer=new ImageSanitizer();
     public AttachmentService(AttachmentMapper mapper,AccessMapper directory,RepairAccess access,AssetService assets,TicketAccess tickets,
-                             IdempotencyService idempotency,ProcurementMapper purchases,@Value("${repair.storage.local-root:./data/repair-private}") String root) {
+                             IdempotencyService idempotency,ProcurementMapper purchases,@Value("${repair.storage.local-root:./data/repair-private}") String root,
+                             @Value("${repair.storage.backend:LOCAL}") String backend,ObjectProvider<RemotePrivateStorage> remote) {
         this.mapper=mapper; this.directory=directory; this.access=access; this.assets=assets; this.tickets=tickets; this.idempotency=idempotency; this.purchases=purchases;
         try { Path path=Path.of(root).toAbsolutePath().normalize(); Files.createDirectories(path); this.root=path.toRealPath(); }
         catch(java.io.IOException ex) { throw new IllegalStateException("Cannot initialize private repair storage",ex); }
+        this.backend=backend.toUpperCase(Locale.ROOT);this.remote=remote.getIfAvailable();
+        if(!Set.of("LOCAL","OSS").contains(this.backend) || ("OSS".equals(this.backend) && this.remote==null))
+            throw new IllegalStateException("Unsupported or unconfigured repair storage backend");
     }
     public ResponseEntity<JsonNode> upload(long actor,String key,Purpose purpose,Long storeId,Long ticketId,Long purchaseOrderId,byte[] bytes,String type) {
         Member member=access.active(actor);
@@ -75,24 +84,30 @@ public class AttachmentService {
         ImageSanitizer.Image image=sanitizer.sanitize(bytes,type);
         Attachment attachment=new Attachment(); attachment.setId(UUID.randomUUID().toString()); attachment.setUploaderId(actor);
         attachment.setStoreId(storeId); attachment.setTicketId(ticketId); attachment.setPurchaseOrderId(purchaseOrderId);
-        attachment.setPurpose(purpose.name()); attachment.setStorageBackend("LOCAL"); attachment.setObjectKey(attachment.getId()+image.extension());
+        attachment.setPurpose(purpose.name()); attachment.setStorageBackend(backend);
+        String filename=attachment.getId()+image.extension();
+        attachment.setObjectKey("LOCAL".equals(backend)?filename:remote.objectKey(filename));
         attachment.setContentType(image.contentType()); attachment.setSize(image.bytes().length); attachment.setStatus("STAGED");
         attachment.setExpiresAt(Instant.now().plus(Duration.ofHours(24))); attachment.setSha256(hash(image.bytes()));
-        Path target=objectPath(attachment);
-        try { Files.write(target,image.bytes(),StandardOpenOption.CREATE_NEW); }
-        catch(java.io.IOException ex) { throw new RepairException(503,"STORAGE_UNAVAILABLE","图片存储失败，请重试"); }
+        try {
+            if("LOCAL".equals(backend)) Files.write(objectPath(attachment),image.bytes(),StandardOpenOption.CREATE_NEW);
+            else remote.put(attachment.getObjectKey(),image.bytes(),image.contentType());
+        } catch(Exception ex) {
+            // The provider may have accepted a request before a transport timeout.
+            if(!"LOCAL".equals(backend)) deletePrivateObject(attachment);
+            throw new RepairException(503,"STORAGE_UNAVAILABLE","图片存储失败，请重试或检查 OSS 配置");
+        }
         record Fingerprint(String sha256,String purpose,Long storeId,Long ticketId,Long purchaseOrderId) {}
         try {
             var response=idempotency.execute(actor,"attachment:upload",key,new Fingerprint(attachment.getSha256(),purpose.name(),storeId,ticketId,purchaseOrderId),201,()->{
                 mapper.insert(attachment); return view(attachment);
             });
-            if(!attachment.getId().equals(response.getBody().path("id").asText())) Files.deleteIfExists(target);
+            if(!attachment.getId().equals(response.getBody().path("id").asText())) deletePrivateObject(attachment);
             return response;
-        } catch(RuntimeException | java.io.IOException ex) {
+        } catch(RuntimeException ex) {
             // An uncertain commit keeps the private orphan for a bounded later cleanup, never deletes a referenced file.
-            try { if(mapper.attachment(attachment.getId())==null) Files.deleteIfExists(target); } catch(Exception ignored) { }
-            if(ex instanceof RuntimeException runtime) throw runtime;
-            throw new RepairException(503,"STORAGE_UNAVAILABLE","图片存储服务暂不可用");
+            try { if(mapper.attachment(attachment.getId())==null) deletePrivateObject(attachment); } catch(Exception ignored) { }
+            throw ex;
         }
     }
     public Attachment readable(long actor,String id) {
@@ -106,8 +121,10 @@ public class AttachmentService {
         } else throw RepairException.missing();
         return attachment;
     }
-    public FileSystemResource resource(long actor,String id) {
-        Path file=objectPath(readable(actor,id));
+    public Resource resource(long actor,String id) {
+        Attachment attachment=readable(actor,id);
+        if(!"LOCAL".equals(attachment.getStorageBackend())) return new ByteArrayResource(bytes(attachment));
+        Path file=objectPath(attachment);
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) throw new RepairException(503,"STORAGE_UNAVAILABLE","图片暂时无法读取，请稍后重试");
         return new FileSystemResource(file);
     }
@@ -135,13 +152,22 @@ public class AttachmentService {
         bind(actor,storeId,ticketId,eventId,purpose,ids);
     }
     public byte[] bytes(Attachment attachment) {
+        if(!"LOCAL".equals(attachment.getStorageBackend())) return remoteFor(attachment).read(attachment.getObjectKey());
         try { return Files.readAllBytes(objectPath(attachment)); }
         catch(java.io.IOException ex) { throw new RepairException(503,"STORAGE_UNAVAILABLE","图片暂时无法读取"); }
     }
     public Path privateRoot() { return root; }
     public boolean deletePrivateObject(Attachment attachment) {
+        if(!"LOCAL".equals(attachment.getStorageBackend())) {
+            try {remoteFor(attachment).delete(attachment.getObjectKey());return true;} catch(RuntimeException ex){return false;}
+        }
         try { Files.deleteIfExists(objectPath(attachment)); return true; }
         catch(java.io.IOException | IllegalStateException ex) { return false; }
+    }
+    private RemotePrivateStorage remoteFor(Attachment attachment) {
+        if(remote==null || !remote.backend().equals(attachment.getStorageBackend()))
+            throw new RepairException(503,"STORAGE_UNAVAILABLE","请保留原 OSS 配置以读取已有图片");
+        return remote;
     }
     private Path objectPath(Attachment attachment) {
         if(!attachment.getObjectKey().matches("[a-f0-9-]{36}\\.(png|jpg)")) throw new IllegalStateException("Invalid repair object key");
