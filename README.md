@@ -50,3 +50,44 @@ services/ocr/    可选本地 OCR 推理服务
 - [Canal 缓存与预热](docs/repair-system/15-canal-engineer-cache.md)
 
 登录态采用可撤销 sid、内存 Access Token 与 HttpOnly Refresh Cookie；退出当前会话即时失效，重置密码撤销全部会话。生产默认 Secure Cookie，HTTP 本地开发需显式设置 REPAIR_AUTH_COOKIE_SECURE=false。详见 [登录态安全与部署配置](docs/repair-system/17-revocable-browser-sessions.md)。
+
+## 合成数据生成器（repair_* 隔离导入）
+
+用于离线评测、本地演示与历史回放对照。生成器严格执行目标库命名空间隔离：**允许连接任意合法的 `repair_*` 库（如 `repair_seed`、`repair_system`、`repair_test_*`）**，对一切非 `repair_*` 库名（如 `mysql`、`prod_db`、空库名或含非法字符的库名）硬拒绝并报错退出；复用现有 V001–V011 Flyway 迁移，不改任何业务表结构或业务规则。幂等重跑时保留表结构、`flyway_schema_history` 与 `repair_system_locks`，通过 `DELETE FROM` + `ALTER TABLE ... AUTO_INCREMENT = 1` 清空业务数据（不执行 `DROP` / `TRUNCATE`），适配无 `CREATE DATABASE` / `DROP` 权限的最小权限数据库账号。
+
+- 独立审核规则策略文件：[seed/review-policy.json](seed/review-policy.json)（带 `version` 字段，全部业务阈值、噪声比例、规则关键词均在策略文件中配置，代码零硬编码）。
+- 默认随机种子：`20261217`（支持 `-Seed` 覆盖），默认总噪声率 `10%`（支持 `-NoiseRate` 覆盖，`UNDECIDED` 绝不加噪）。
+- 结果照片为每张提交过维修结果的工单生成 1 张最小合法 JPG 与对应 `repair_attachments` 记录，默认写入被 `.gitignore` 忽略的 `data/repair-seed-private` 目录；启动后端应用时设置 `REPAIR_STORAGE_LOCAL_ROOT=./data/repair-seed-private` 即可通过应用接口读取。
+
+### 必填环境变量（零硬编码）
+
+仓库内不提供任何默认演示密码或数据库凭据，执行前需在当前会话中显式设置：
+
+| 环境变量 | 说明 | 必填 |
+| --- | --- | --- |
+| `REPAIR_SEED_DEMO_PASSWORD` | 演示账号统一登录密码（经 BCrypt 哈希入库；至少 8 位且含字母与数字；未设置或为空时直接报错退出） | `seed` 模式必填 |
+| `REPAIR_SEED_DB_USERNAME` | MySQL 用户名 | 必填 |
+| `REPAIR_SEED_DB_PASSWORD` | MySQL 密码 | 必填 |
+| `REPAIR_SEED_DB_URL` | 目标库 JDBC URL（仅允许 `repair_*` 库，默认 `jdbc:mysql://localhost:3306/repair_seed?...`，写入 `repair_system` 时设为 `jdbc:mysql://localhost:3306/repair_system?...`） | 可选 |
+| `REPAIR_SEED_STORAGE_DIR` | 结果照片本地私有目录（默认 `data/repair-seed-private`） | 可选 |
+
+### 一条命令运行与独立校验
+
+```powershell
+# 1) 在当前会话设置临时环境变量（勿写入 git 跟踪文件）
+$env:REPAIR_SEED_DB_URL = "jdbc:mysql://localhost:3306/repair_system?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=utf8"
+$env:REPAIR_SEED_DB_USERNAME = "<mysql_user>"
+$env:REPAIR_SEED_DB_PASSWORD = "<mysql_password>"
+$env:REPAIR_SEED_DEMO_PASSWORD = "<your_demo_password>"
+
+# 2) 幂等生成并导入目标 repair_* 库，随后自动执行全部 6 项不变量校验与无噪声规则回放对照
+powershell -ExecutionPolicy Bypass -File scripts/seed-repair-db.ps1 -Mode seed -Seed 20261217 -ReportJson target/seed-report.json
+
+# 3) 独立只读运行不变量校验（不修改数据库）
+powershell -ExecutionPolicy Bypass -File scripts/seed-repair-db.ps1 -Mode verify -ReportJson target/seed-verify-report.json
+```
+
+三角色演示账号（密码均为 `REPAIR_SEED_DEMO_PASSWORD`）：
+- 总部管理员：`hq@repair-seed.example`、`hq2@repair-seed.example`
+- 门店经理：`store01@repair-seed.example` ~ `store15@repair-seed.example`（覆盖单店与多店管理）
+- 工程师：`eng01@repair-seed.example` ~ `eng08@repair-seed.example`（含负载差异）
