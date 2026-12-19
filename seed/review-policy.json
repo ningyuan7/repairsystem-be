@@ -1,0 +1,137 @@
+{
+  "version": "1.0.0",
+  "description": "门店设施报修系统合成数据生成与历史回放审核规则策略（阈值唯一来源）",
+  "defaultSeed": 20261217,
+  "referenceTime": "2026-12-17T07:00:00Z",
+  "thresholds": {
+    "repeatHistoryDays": 180,
+    "repeatCompletedThreshold": 2,
+    "assetAgeYearsThreshold": 4,
+    "minDescriptionLengthForDecision": 12
+  },
+  "slaHours": {
+    "review": 4,
+    "accept": 8,
+    "repair": 72,
+    "acceptance": 24
+  },
+  "distribution": {
+    "storeCount": 15,
+    "assetsPerStoreMin": 20,
+    "assetsPerStoreMax": 50,
+    "hqAdminCount": 2,
+    "storeManagerCount": 15,
+    "engineerCount": 8,
+    "totalTickets": 720,
+    "recent90DaysMinTickets": 180,
+    "recent90DaysMaxTickets": 220,
+    "recent90DaysTargetTickets": 200,
+    "recent30DaysMinActiveTickets": 20,
+    "recent30DaysTargetActiveTickets": 28,
+    "minPerNonTerminalStatus": 2,
+    "minPerSlaOverdueKind": 1,
+    "rejectedRatio": 0.04,
+    "cancelledRatio": 0.06,
+    "completedRatio": 0.90,
+    "undecidedRatio": 0.06,
+    "freezerSummerMonths": [6, 7, 8],
+    "freezerSummerMultiplier": 2.2,
+    "repeatFault180dRate": 0.12,
+    "acceptanceReturnRate": 0.10,
+    "reassignRate": 0.08,
+    "withdrawReassignRate": 0.04,
+    "partialReceiptRate": 0.25,
+    "costConfirmedRate": 0.85
+  },
+  "noise": {
+    "totalRate": 0.10,
+    "repairPartSwapRate": 0.06,
+    "partReplacementSwapRate": 0.04
+  },
+  "rules": {
+    "undecidedKeywords": [
+      "待现场排查",
+      "原因不明",
+      "情况不详",
+      "描述不全",
+      "故障不明"
+    ],
+    "rejectedKeywords": [
+      "误报",
+      "重复报修",
+      "非设施问题",
+      "测试提交",
+      "已自行恢复无需维修",
+      "未插电源"
+    ],
+    "replacementSevereKeywords": [
+      "整机报废",
+      "核心总成烧毁",
+      "核心总成不可修",
+      "箱体严重老化",
+      "管路爆裂不可修复",
+      "主机烧毁且停产"
+    ],
+    "coreFaultKeywords": [
+      "制冷失效",
+      "核心制冷失效",
+      "压缩机故障",
+      "主控板故障",
+      "收银瘫痪",
+      "核心电机故障",
+      "加热总成故障",
+      "制冷系统严重泄漏"
+    ],
+    "heavyComponentKeywords": [
+      "压缩机损坏",
+      "蒸发器穿孔",
+      "冷凝器损坏",
+      "主控板损坏",
+      "核心电机损坏",
+      "热交换器损坏",
+      "电源总成烧损"
+    ],
+    "partRepairKeywords": [
+      "压缩机配件",
+      "主板",
+      "温控器",
+      "门封条",
+      "水泵",
+      "电磁阀",
+      "打印头",
+      "电源模块",
+      "散热风扇",
+      "温度传感器",
+      "继电器",
+      "加热管",
+      "LED驱动电源"
+    ],
+    "directRepairKeywords": [
+      "清洁",
+      "疏通",
+      "紧固",
+      "校准",
+      "复位",
+      "线路松动",
+      "除霜",
+      "除垢",
+      "参数重置"
+    ],
+    "urgentCategories": [
+      "冷柜",
+      "制冰机"
+    ],
+    "urgentKeywords": [
+      "核心制冷失效",
+      "制冷失效",
+      "柜温持续飙升",
+      "收银瘫痪",
+      "无法结账",
+      "电路跳闸",
+      "漏电",
+      "焦糊味",
+      "短路",
+      "安全隐患"
+    ]
+  }
+}
