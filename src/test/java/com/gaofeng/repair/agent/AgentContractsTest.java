@@ -156,4 +156,18 @@ class AgentContractsTest {
                 "get_warranty"
         ), step7Tools, "第 6-7 步必须恰好补充 2 个售后工具");
     }
+
+    @Test
+    void nginxTemplatesShouldBlockExternalAccessToInternalAgentTools() throws Exception {
+        var rule = java.util.regex.Pattern.compile("location\\s+\\^~\\s+/internal/agent/tools/\\s*\\{\\s*return\\s+403;\\s*}");
+        for (Path tpl : List.of(
+                Path.of("deploy", "ubuntu22", "nginx.conf.example"),
+                Path.of("deploy", "ubuntu22", "nginx-ip.conf.example")
+        )) {
+            assertTrue(Files.exists(tpl), "缺少 Nginx 配置模板: " + tpl);
+            String content = Files.readString(tpl);
+            assertTrue(rule.matcher(content).find(),
+                    tpl + " 必须显式配置 location ^~ /internal/agent/tools/ { return 403; } 以阻断外网直访内部工具网关");
+        }
+    }
 }
