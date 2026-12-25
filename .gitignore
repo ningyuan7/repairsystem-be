@@ -10,6 +10,8 @@
 *.pyc
 **/.pytest_cache/
 services/agent/.agent_budget.json
+services/agent/.agent_budget.json.lock
+services/agent/.agent_budget.*.tmp
 **/.env
 **/.env.*
 !**/.env.example

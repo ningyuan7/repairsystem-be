@@ -31,6 +31,7 @@ server {
     }
     location = /api { return 404; }
     location ^~ /actuator { return 404; }
+    location ^~ /internal/agent/tools/ { return 403; }
     location ~ /\. { deny all; }
     location /assets/ { try_files $uri =404; expires 1y; }
     location / { expires -1; try_files $uri $uri/ /index.html; }

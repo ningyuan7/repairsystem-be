@@ -50,6 +50,7 @@ server {
     }
     location = /api { return 404; }
     location ^~ /actuator { return 404; }
+    location ^~ /internal/agent/tools/ { return 403; }
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/repair-acme;
     }

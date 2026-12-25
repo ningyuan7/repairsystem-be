@@ -116,19 +116,20 @@ class AgentGraphRunner:
                 return "budget_exceeded"
             return None
 
-        # 优先校验月度成本预算熔断（默认 10 元/月）
-        if self._budget is not None:
-            try:
-                self._budget.check_budget()
-            except BudgetExceededError as exc:
-                yield ("token", {"seq": next_seq(), "text": str(exc)})
-                yield ("done", {"seq": next_seq(), "finish_reason": "budget_exceeded"})
-                return
-
         tool_outputs: dict[str, ToolCallResult] = {}
         llm_final_text: str | None = None
 
         if self._llm is not None:
+            # 仅在调用真模型前校验月度成本预算熔断（默认 10 元/月，Asia/Shanghai 自然月）
+            if self._budget is not None:
+                try:
+                    self._budget.check_budget()
+                except BudgetExceededError as exc:
+                    yield ("error", {"code": getattr(exc, "code", "BUDGET_EXCEEDED"), "message": str(exc)})
+                    yield ("token", {"seq": next_seq(), "text": str(exc)})
+                    yield ("done", {"seq": next_seq(), "finish_reason": "budget_exceeded"})
+                    return
+
             # 真实 DeepSeek / OpenAI 兼容 function-calling 循环
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": self._system_prompt},
@@ -151,6 +152,7 @@ class AgentGraphRunner:
                     try:
                         self._budget.check_budget()
                     except BudgetExceededError as exc:
+                        yield ("error", {"code": getattr(exc, "code", "BUDGET_EXCEEDED"), "message": str(exc)})
                         yield ("token", {"seq": next_seq(), "text": str(exc)})
                         yield ("done", {"seq": next_seq(), "finish_reason": "budget_exceeded"})
                         return
@@ -158,7 +160,12 @@ class AgentGraphRunner:
                 try:
                     llm_resp: LlmResponse = self._llm.chat(messages, self._openai_tools)
                 except Exception as exc:
-                    yield ("error", {"code": "UPSTREAM_ERROR", "message": f"模型推理失败：{exc}"})
+                    safe_msg = (
+                        self._llm.sanitize_message(str(exc))
+                        if hasattr(self._llm, "sanitize_message")
+                        else str(exc)
+                    )
+                    yield ("error", {"code": "UPSTREAM_ERROR", "message": f"模型推理失败：{safe_msg}"})
                     yield ("done", {"seq": next_seq(), "finish_reason": "error"})
                     return
 
