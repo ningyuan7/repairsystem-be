@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0.0",
+  "description": "报修 Agent v1 只读工具清单（语义对齐 MCP；权限裁剪与 asOf 均在 Java 侧由短时效令牌控制）。",
+  "tools": [
+    {
+      "name": "get_ticket",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单",
+      "max_items": 20,
+      "description": "按工单 ID 查询工单状态、分类、原设施摘要、位置、当前处理人、各阶段时间戳、材料就绪标志及最近 20 条时间线摘要。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticketId"],
+        "properties": {
+          "ticketId": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    {
+      "name": "get_ticket_timeline",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单",
+      "max_items": 50,
+      "description": "分页查询工单时间线事件列表（类型、时间、操作人角色、摘要），每页上限 50 条。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticketId"],
+        "properties": {
+          "ticketId": { "type": "string", "minLength": 1 },
+          "cursor": { "type": "string", "nullable": true },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 }
+        }
+      }
+    },
+    {
+      "name": "get_asset_history",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "按调用者范围（费用仅总部）",
+      "max_items": 20,
+      "description": "按设施 ID 或品牌+型号查询近 12 个月历史工单（故障分类、方案、耗时、是否返修；费用字段仅总部可见）。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetId": { "type": "string", "minLength": 1 },
+          "brand": { "type": "string", "minLength": 1 },
+          "model": { "type": "string", "minLength": 1 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 20, "default": 20 }
+        },
+        "anyOf": [
+          { "required": ["assetId"] },
+          { "required": ["brand", "model"] }
+        ]
+      }
+    },
+    {
+      "name": "get_procurement_status",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单（金额、订单号、供应商仅总部）",
+      "max_items": 20,
+      "description": "查询工单关联采购状态、明细名称/型号/数量/已到货、材料是否就绪及不能开工原因；敏感商业字段仅总部可见。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticketId"],
+        "properties": {
+          "ticketId": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    {
+      "name": "get_engineer_load",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "仅总部",
+      "max_items": 50,
+      "description": "查询工程师当前在手工单数、近 30 天平均接单与完工时长、是否修过该门店或该品牌，仅总部角色可调用。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "storeId": { "type": "string", "minLength": 1 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 50 }
+        }
+      }
+    },
+    {
+      "name": "list_my_tickets",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "门店=本店，工程师=受派，总部=全部",
+      "max_items": 20,
+      "description": "按状态筛选调用者可见范围的工单摘要列表，上限 20 条。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "statuses": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 20, "default": 20 }
+        }
+      }
+    },
+    {
+      "name": "get_shipment",
+      "phase": "step3",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单所关联的运单",
+      "max_items": 20,
+      "description": "按工单 ID 或采购单 ID 查询运单与包裹状态、最近轨迹摘要（上限 20 条）、异常标记与预计到达时间。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticketId": { "type": "string", "minLength": 1 },
+          "purchaseOrderId": { "type": "string", "minLength": 1 }
+        },
+        "oneOf": [
+          { "required": ["ticketId"] },
+          { "required": ["purchaseOrderId"] }
+        ]
+      }
+    },
+    {
+      "name": "get_after_sales",
+      "phase": "step7",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单所关联的售后单（费用仅总部）",
+      "max_items": 20,
+      "description": "按工单 ID 或售后单 ID 查询售后单类型与状态、是否在保及关联资产；费用与冲正金额仅总部可见。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticketId": { "type": "string", "minLength": 1 },
+          "afterSalesOrderId": { "type": "string", "minLength": 1 }
+        },
+        "oneOf": [
+          { "required": ["ticketId"] },
+          { "required": ["afterSalesOrderId"] }
+        ]
+      }
+    },
+    {
+      "name": "get_warranty",
+      "phase": "step7",
+      "read_only": true,
+      "visible_scope": "调用者可见的工单或设施",
+      "max_items": 1,
+      "description": "按设施 ID 或工单 ID 查询保修截止时间、配件与人工保修天数及是否在保（与售后保修纯函数口径一致）。",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assetId": { "type": "string", "minLength": 1 },
+          "ticketId": { "type": "string", "minLength": 1 }
+        },
+        "oneOf": [
+          { "required": ["assetId"] },
+          { "required": ["ticketId"] }
+        ]
+      }
+    }
+  ]
+}

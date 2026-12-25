@@ -1,0 +1,304 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "RepairSystem Java-Python Agent Internal Contract",
+    "version": "1.0.0",
+    "description": "Java ↔ Python 内部通信契约：Java → Python 使用预共享密钥与 HTTP/SSE；Python → Java 使用短时效 agent 令牌（绑定 sessionId/userId/role/scope/asOf?）调用只读工具。"
+  },
+  "servers": [
+    {
+      "url": "{scheme}://{host}:{port}",
+      "description": "Python FastAPI + LangGraph 服务本地基址（默认 127.0.0.1:8602）",
+      "variables": {
+        "scheme": { "default": "http" },
+        "host": { "default": "127.0.0.1" },
+        "port": { "default": "8602" }
+      }
+    },
+    {
+      "url": "{scheme}://{host}:{port}",
+      "description": "Java 内部工具网关本地基址（默认 127.0.0.1:8080）",
+      "variables": {
+        "scheme": { "default": "http" },
+        "host": { "default": "127.0.0.1" },
+        "port": { "default": "8080" }
+      }
+    }
+  ],
+  "paths": {
+    "/v1/sessions/{id}/messages": {
+      "post": {
+        "operationId": "pythonRunSessionMessage",
+        "summary": "Java → Python：触发一轮 Agent 推理并返回 SSE 流（整轮超时 60s）",
+        "security": [{ "sharedSecret": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PythonMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream，事件类型与 frontend-openapi.json 对齐",
+            "content": {
+              "text/event-stream": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/resume": {
+      "post": {
+        "operationId": "pythonResumeSession",
+        "summary": "Java → Python：人工确认后恢复中断的 LangGraph 执行并返回 SSE 流",
+        "security": [{ "sharedSecret": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PythonResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "text/event-stream 收尾流",
+            "content": {
+              "text/event-stream": {
+                "schema": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sessions/{id}/cancel": {
+      "post": {
+        "operationId": "pythonCancelSession",
+        "summary": "Java → Python：在下一个节点边界中止当前图执行",
+        "security": [{ "sharedSecret": [] }],
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PythonCancelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已受理取消"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "pythonHealth",
+        "summary": "Python Agent 服务健康检查",
+        "responses": {
+          "200": {
+            "description": "健康状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PythonHealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/agent/tools/{tool}": {
+      "post": {
+        "operationId": "invokeJavaReadOnlyTool",
+        "summary": "Python → Java：调用只读业务工具（单次超时 3s，权限与字段裁剪在 Java 侧完成）",
+        "security": [{ "agentToken": [] }],
+        "parameters": [
+          {
+            "name": "tool",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolInvokeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "工具调用结果（成功或业务错误统一返回结构化信封）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/ToolInvokeSuccessResponse" },
+                    { "$ref": "#/components/schemas/ToolInvokeErrorResponse" }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sharedSecret": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Agent-Shared-Secret"
+      },
+      "agentToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "短时效 agent 令牌，绑定 sessionId、userId、role、scope=agent:tools，可选 asOf。"
+      }
+    },
+    "parameters": {
+      "SessionId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+      }
+    },
+    "schemas": {
+      "PythonUserContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "role"],
+        "properties": {
+          "id": { "type": "string" },
+          "role": { "type": "string", "enum": ["HQ_ADMIN", "STORE_MANAGER", "ENGINEER"] }
+        }
+      },
+      "PythonMessageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["trace_id", "message_id", "user", "content", "agent_token"],
+        "properties": {
+          "trace_id": { "type": "string" },
+          "message_id": { "type": "string" },
+          "user": { "$ref": "#/components/schemas/PythonUserContext" },
+          "ticket_id": { "type": "string", "nullable": true },
+          "content": { "type": "string", "minLength": 1 },
+          "agent_token": { "type": "string", "description": "仅驻留内存，不落盘、不入日志、不进模型上下文" },
+          "shadow": { "type": "boolean", "default": false }
+        }
+      },
+      "PythonResumeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["trace_id", "proposal_id", "decision"],
+        "properties": {
+          "trace_id": { "type": "string" },
+          "proposal_id": { "type": "string" },
+          "decision": { "type": "string", "enum": ["ACCEPT", "REJECT"] },
+          "reason": { "type": "string", "nullable": true }
+        }
+      },
+      "PythonCancelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["trace_id"],
+        "properties": {
+          "trace_id": { "type": "string" }
+        }
+      },
+      "PythonHealthResponse": {
+        "type": "object",
+        "required": ["status", "model", "checkpointer"],
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "degraded"] },
+          "model": { "type": "string" },
+          "checkpointer": { "type": "string" }
+        }
+      },
+      "ToolInvokeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["trace_id", "call_id", "arguments"],
+        "properties": {
+          "trace_id": { "type": "string" },
+          "call_id": { "type": "string" },
+          "arguments": { "type": "object" }
+        }
+      },
+      "ToolInvokeMeta": {
+        "type": "object",
+        "required": ["duration_ms", "rows"],
+        "properties": {
+          "duration_ms": { "type": "integer", "minimum": 0 },
+          "rows": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "ToolInvokeSuccessResponse": {
+        "type": "object",
+        "required": ["ok", "data", "truncated", "next_cursor", "meta"],
+        "properties": {
+          "ok": { "type": "boolean", "enum": [true] },
+          "data": { "type": "object" },
+          "truncated": { "type": "boolean" },
+          "next_cursor": { "type": "string", "nullable": true },
+          "meta": { "$ref": "#/components/schemas/ToolInvokeMeta" }
+        }
+      },
+      "ToolErrorCode": {
+        "type": "string",
+        "enum": [
+          "INVALID_ARGUMENT",
+          "NOT_FOUND",
+          "FORBIDDEN",
+          "RATE_LIMITED",
+          "TIMEOUT",
+          "UPSTREAM_ERROR"
+        ]
+      },
+      "ToolInvokeErrorResponse": {
+        "type": "object",
+        "required": ["ok", "error"],
+        "properties": {
+          "ok": { "type": "boolean", "enum": [false] },
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "$ref": "#/components/schemas/ToolErrorCode" },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
