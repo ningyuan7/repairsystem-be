@@ -1,6 +1,7 @@
 """FastAPI 入口（Java → Python 内部 SSE 推理服务，仅监听回环地址）。"""
 from __future__ import annotations
 
+import hmac
 import json
 from typing import Any, Iterator
 
@@ -43,6 +44,9 @@ llm_client = (
         primary_model=settings.llm_primary_model,
         fallback_model=settings.llm_fallback_model,
         max_output_tokens=settings.max_output_tokens,
+        timeout_seconds=settings.llm_timeout_seconds,
+        max_retries=settings.llm_max_retries,
+        retry_base_delay_seconds=settings.llm_retry_base_delay_seconds,
     )
     if settings.llm_api_key.strip()
     else None
@@ -88,7 +92,10 @@ class CancelRequest(BaseModel):
 
 
 def _verify_shared_secret(secret: str | None) -> None:
-    if settings.shared_secret and secret != settings.shared_secret:
+    expected = settings.shared_secret
+    if not expected or not expected.strip() or not secret or not secret.strip():
+        raise HTTPException(status_code=403, detail="invalid shared secret")
+    if not hmac.compare_digest(secret.encode("utf-8"), expected.encode("utf-8")):
         raise HTTPException(status_code=403, detail="invalid shared secret")
 
 

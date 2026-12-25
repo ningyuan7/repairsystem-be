@@ -21,9 +21,14 @@ import com.gaofeng.repair.ticket.service.TicketAccess;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -188,5 +193,82 @@ class AfterSalesServiceTest {
         assertEquals(1, consumed);
         verify(mapper).markOutboxProcessed("evt-1");
         verify(mapper).markOutboxProcessed("evt-2");
+    }
+
+    @Test
+    void processOutboxShouldBeScheduledWithoutWholeBatchTransactionAndRespectWorkersToggle() throws Exception {
+        Method scheduledMethod = AfterSalesService.class.getMethod("processOutbox");
+        assertNotNull(scheduledMethod.getAnnotation(Scheduled.class), "processOutbox 必须标注 @Scheduled");
+        assertNull(scheduledMethod.getAnnotation(Transactional.class),
+                "processOutbox 不得使用整批 @Transactional，防止单条事件异常导致整批回滚");
+
+        Method batchMethod = AfterSalesService.class.getMethod("processOutboxBatch", int.class);
+        assertNull(batchMethod.getAnnotation(Transactional.class),
+                "processOutboxBatch 不得使用整批 @Transactional，单条事件异常必须彼此隔离");
+
+        ReflectionTestUtils.setField(service, "workersEnabled", false);
+        service.processOutbox();
+        verify(mapper, never()).pendingOutboxEvents(anyInt());
+    }
+
+    @Test
+    void processOutboxBatchShouldReturnZeroOnEmptyQueue() {
+        when(mapper.pendingOutboxEvents(50)).thenReturn(List.of());
+
+        int consumed = service.processOutboxBatch(50);
+        assertEquals(0, consumed);
+        verify(mapper, never()).markOutboxProcessed(anyString());
+    }
+
+    @Test
+    void processOutboxBatchShouldDeduplicateDuplicateEventIdWithoutDuplicateSideEffects() {
+        OutboxEvent e1 = outboxEvent("evt-dup-1", "{\"afterSalesOrderId\":501}");
+        OutboxEvent e1Duplicate = outboxEvent("evt-dup-1", "{\"afterSalesOrderId\":501}");
+        OutboxEvent e2 = outboxEvent("evt-ok-2", "{\"afterSalesOrderId\":502}");
+
+        when(mapper.pendingOutboxEvents(50)).thenReturn(List.of(e1, e1Duplicate, e2));
+        when(mapper.markOutboxProcessed("evt-dup-1")).thenReturn(1);
+        when(mapper.markOutboxProcessed("evt-ok-2")).thenReturn(1);
+
+        int consumed = service.processOutboxBatch(50);
+        assertEquals(2, consumed);
+        verify(mapper, times(1)).markOutboxProcessed("evt-dup-1");
+        verify(mapper, times(1)).markOutboxProcessed("evt-ok-2");
+
+        // 模拟重复投递同一 event_id（数据库已为 PROCESSED，条件更新返回 0）
+        when(mapper.pendingOutboxEvents(50)).thenReturn(List.of(e1));
+        when(mapper.markOutboxProcessed("evt-dup-1")).thenReturn(0);
+        assertEquals(0, service.processOutboxBatch(50));
+    }
+
+    @Test
+    void processOutboxBatchShouldIsolateSingleEventFailuresAndContinueRemainingEvents() {
+        OutboxEvent e1 = outboxEvent("evt-1", "{\"afterSalesOrderId\":601}");
+        OutboxEvent e2InvalidPayload = outboxEvent("evt-bad-json", "{invalid-json");
+        OutboxEvent e3DbError = outboxEvent("evt-db-err", "{\"afterSalesOrderId\":603}");
+        OutboxEvent e4 = outboxEvent("evt-4", "{\"afterSalesOrderId\":604}");
+
+        when(mapper.pendingOutboxEvents(50)).thenReturn(List.of(e1, e2InvalidPayload, e3DbError, e4));
+        when(mapper.markOutboxProcessed("evt-1")).thenReturn(1);
+        when(mapper.markOutboxProcessed("evt-db-err")).thenThrow(new RuntimeException("simulated db error"));
+        when(mapper.markOutboxProcessed("evt-4")).thenReturn(1);
+
+        int consumed = service.processOutboxBatch(50);
+        assertEquals(2, consumed, "单条异常必须隔离，其余合法事件应继续成功消费");
+        verify(mapper).markOutboxProcessed("evt-1");
+        verify(mapper, never()).markOutboxProcessed("evt-bad-json");
+        verify(mapper).markOutboxProcessed("evt-db-err");
+        verify(mapper).markOutboxProcessed("evt-4");
+    }
+
+    private static OutboxEvent outboxEvent(String id, String payload) {
+        OutboxEvent ev = new OutboxEvent();
+        ev.setId(id);
+        ev.setAggregateType("AFTER_SALES");
+        ev.setAggregateId("501");
+        ev.setEventType("AFTER_SALES_CLOSED_RETURN");
+        ev.setPayload(payload);
+        ev.setStatus("PENDING");
+        return ev;
     }
 }

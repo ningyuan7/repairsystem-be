@@ -6,6 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _env_first(*names: str, default: str) -> str:
+    for name in names:
+        val = os.getenv(name)
+        if val is not None and val != "":
+            return val
+    return default
+
+
 @dataclass(frozen=True)
 class AgentSettings:
     host: str = "127.0.0.1"
@@ -16,6 +24,9 @@ class AgentSettings:
     llm_api_key: str = ""
     llm_primary_model: str = "deepseek-chat"
     llm_fallback_model: str = "deepseek-reasoner"
+    llm_timeout_seconds: float = 45.0
+    llm_max_retries: int = 2
+    llm_retry_base_delay_seconds: float = 0.5
     max_steps: int = 8
     timeout_seconds: int = 60
     max_input_tokens: int = 30000
@@ -34,6 +45,7 @@ class AgentSettings:
 
     @classmethod
     def from_env(cls) -> "AgentSettings":
+        default_budget_file = str(Path(__file__).resolve().parent / ".agent_budget.json")
         return cls(
             host=os.getenv("AGENT_HOST", "127.0.0.1"),
             port=int(os.getenv("AGENT_PORT", "8602")),
@@ -43,14 +55,23 @@ class AgentSettings:
             llm_api_key=os.getenv("LLM_API_KEY", ""),
             llm_primary_model=os.getenv("LLM_PRIMARY_MODEL", "deepseek-chat"),
             llm_fallback_model=os.getenv("LLM_FALLBACK_MODEL", "deepseek-reasoner"),
+            llm_timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "45.0")),
+            llm_max_retries=int(os.getenv("LLM_MAX_RETRIES", "2")),
+            llm_retry_base_delay_seconds=float(os.getenv("LLM_RETRY_BASE_DELAY_SECONDS", "0.5")),
             max_steps=int(os.getenv("AGENT_MAX_STEPS", "8")),
             timeout_seconds=int(os.getenv("AGENT_TIMEOUT_SECONDS", "60")),
             max_input_tokens=int(os.getenv("AGENT_MAX_INPUT_TOKENS", "30000")),
             max_output_tokens=int(os.getenv("AGENT_MAX_OUTPUT_TOKENS", "4000")),
             monthly_budget_cny=float(os.getenv("AGENT_MONTHLY_BUDGET_CNY", "10.0")),
-            price_input_per_million_cny=float(os.getenv("AGENT_PRICE_INPUT_PER_MILLION_CNY", "2.0")),
-            price_output_per_million_cny=float(os.getenv("AGENT_PRICE_OUTPUT_PER_MILLION_CNY", "8.0")),
-            budget_file=Path(os.getenv("AGENT_BUDGET_FILE", str(Path(__file__).resolve().parent / ".agent_budget.json"))),
+            price_input_per_million_cny=float(
+                _env_first("AGENT_LLM_INPUT_PRICE_PER_1M_CNY", "AGENT_PRICE_INPUT_PER_MILLION_CNY", default="2.0")
+            ),
+            price_output_per_million_cny=float(
+                _env_first("AGENT_LLM_OUTPUT_PRICE_PER_1M_CNY", "AGENT_PRICE_OUTPUT_PER_MILLION_CNY", default="8.0")
+            ),
+            budget_file=Path(
+                _env_first("AGENT_BUDGET_LEDGER_PATH", "AGENT_BUDGET_FILE", default=default_budget_file)
+            ),
             mysql_host=os.getenv("AGENT_MYSQL_HOST", ""),
             mysql_port=int(os.getenv("AGENT_MYSQL_PORT", "3306")),
             mysql_user=os.getenv("AGENT_MYSQL_USER", ""),

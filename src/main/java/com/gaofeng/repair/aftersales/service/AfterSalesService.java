@@ -21,6 +21,7 @@ import com.gaofeng.repair.ticket.mapper.TicketMapper;
 import com.gaofeng.repair.ticket.service.TicketAccess;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * 售后单状态机、保修期判定、本地事务冲正（不改历史）与事务性 Outbox。
@@ -47,6 +49,12 @@ public class AfterSalesService {
     private final RepairAccess access;
     private final AccessService audit;
     private final ObjectMapper json;
+
+    @Value("${repair.workers.enabled:true}")
+    private boolean workersEnabled = true;
+
+    @Value("${repair.after-sales.outbox-batch-size:50}")
+    private int outboxBatchSize = 50;
 
     @Transactional(readOnly = true)
     public WarrantyView evaluateTicketWarranty(long actor, long ticketId, Instant atTime) {
@@ -227,27 +235,60 @@ public class AfterSalesService {
         return detail(actor, id);
     }
 
-    @Scheduled(fixedDelay = 30000L)
-    @Transactional
+    @Scheduled(fixedDelayString = "${repair.after-sales.outbox-poll-ms:30000}")
     public void processOutbox() {
-        processOutboxBatch(50);
+        if (!workersEnabled) {
+            return;
+        }
+        processOutboxBatch(outboxBatchSize);
     }
 
-    @Transactional
     public int processOutboxBatch(int limit) {
+        return processOutboxBatch(limit, this::handleOutboxEvent);
+    }
+
+    public int processOutboxBatch(int limit, Consumer<OutboxEvent> eventConsumer) {
+        List<OutboxEvent> pending = mapper.pendingOutboxEvents(Math.max(1, limit));
+        if (pending == null || pending.isEmpty()) {
+            return 0;
+        }
+        Consumer<OutboxEvent> consumer = eventConsumer != null ? eventConsumer : this::handleOutboxEvent;
         int processed = 0;
-        for (OutboxEvent ev : mapper.pendingOutboxEvents(Math.max(1, limit))) {
+        Set<String> seenEventIds = new HashSet<>();
+        for (OutboxEvent ev : pending) {
+            if (ev == null || ev.getId() == null || ev.getId().isBlank()) {
+                continue;
+            }
+            if (!seenEventIds.add(ev.getId())) {
+                log.debug("AfterSales outbox duplicate eventId skipped in batch eventId={}", ev.getId());
+                continue;
+            }
             try {
+                validateOutboxPayload(ev);
                 if (mapper.markOutboxProcessed(ev.getId()) == 1) {
+                    consumer.accept(ev);
                     processed++;
                     log.info("AfterSales outbox consumed eventId={} type={} aggregateId={}",
                             ev.getId(), ev.getEventType(), ev.getAggregateId());
+                } else {
+                    log.debug("AfterSales outbox already processed eventId={}", ev.getId());
                 }
             } catch (Exception ex) {
-                log.warn("AfterSales outbox consume failed eventId={} err={}", ev.getId(), ex.getMessage());
+                log.warn("AfterSales outbox consume failed eventId={} type={} err={}",
+                        ev.getId(), ev.getEventType(), ex.getMessage());
             }
         }
         return processed;
+    }
+
+    private void validateOutboxPayload(OutboxEvent ev) throws Exception {
+        if (ev.getPayload() != null && !ev.getPayload().isBlank()) {
+            json.readTree(ev.getPayload());
+        }
+    }
+
+    protected void handleOutboxEvent(OutboxEvent ev) {
+        // 默认消费动作已完成 payload 合法性校验与幂等状态落库，保留扩展点供下游订阅消费。
     }
 
     @Scheduled(cron = "0 30 2 * * *", zone = "Asia/Shanghai")
