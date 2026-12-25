@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.gaofeng.repair.agent.mapper.AgentMapper">
+  <select id="session" resultType="com.gaofeng.repair.agent.domain.AgentSession">
+    SELECT * FROM agent_session WHERE id=#{id}
+  </select>
+  <insert id="insertSession">
+    INSERT INTO agent_session(id, user_id, ticket_id, status, trace_id)
+    VALUES(#{id}, #{userId}, #{ticketId}, #{status}, #{traceId})
+  </insert>
+  <update id="updateSessionStatus">
+    UPDATE agent_session SET status=#{status}, last_active_at=UTC_TIMESTAMP(3) WHERE id=#{id}
+  </update>
+  <update id="touchSession">
+    UPDATE agent_session SET last_active_at=UTC_TIMESTAMP(3) WHERE id=#{id}
+  </update>
+
+  <select id="messages" resultType="com.gaofeng.repair.agent.domain.AgentMessage">
+    SELECT * FROM agent_message WHERE session_id=#{sessionId} ORDER BY seq ASC
+  </select>
+  <select id="maxMessageSeq" resultType="java.lang.Integer">
+    SELECT MAX(seq) FROM agent_message WHERE session_id=#{sessionId}
+  </select>
+  <insert id="insertMessage">
+    INSERT INTO agent_message(id, session_id, seq, role, content)
+    VALUES(#{id}, #{sessionId}, #{seq}, #{role}, #{content})
+  </insert>
+
+  <insert id="insertToolCall">
+    INSERT INTO agent_tool_call(id, session_id, trace_id, tool_name, args_digest, status, duration_ms, result_bytes)
+    VALUES(#{id}, #{sessionId}, #{traceId}, #{toolName}, #{argsDigest}, #{status}, #{durationMs}, #{resultBytes})
+  </insert>
+  <select id="toolCalls" resultType="com.gaofeng.repair.agent.domain.AgentToolCall">
+    SELECT * FROM agent_tool_call WHERE session_id=#{sessionId} ORDER BY created_at ASC
+  </select>
+
+  <select id="proposal" resultType="com.gaofeng.repair.agent.domain.AgentProposal">
+    SELECT * FROM agent_proposal WHERE id=#{id}
+  </select>
+  <select id="proposalsForSession" resultType="com.gaofeng.repair.agent.domain.AgentProposal">
+    SELECT * FROM agent_proposal WHERE session_id=#{sessionId} AND shadow=FALSE ORDER BY created_at ASC
+  </select>
+  <insert id="insertProposal">
+    INSERT INTO agent_proposal(id, session_id, ticket_id, kind, payload_json, confidence, status, shadow, expires_at)
+    VALUES(#{id}, #{sessionId}, #{ticketId}, #{kind}, #{payloadJson}, #{confidence}, #{status}, #{shadow}, #{expiresAt})
+  </insert>
+  <update id="updateProposalStatus">
+    UPDATE agent_proposal SET status=#{status} WHERE id=#{id}
+  </update>
+
+  <select id="decisionByProposal" resultType="com.gaofeng.repair.agent.domain.AgentDecision">
+    SELECT * FROM agent_decision WHERE proposal_id=#{proposalId}
+  </select>
+  <insert id="insertDecision">
+    INSERT INTO agent_decision(id, proposal_id, decided_by, decision, reason, business_ref)
+    VALUES(#{id}, #{proposalId}, #{decidedBy}, #{decision}, #{reason}, #{businessRef})
+  </insert>
+
+  <select id="assetHistory" resultType="map">
+    SELECT
+      t.id AS ticketId,
+      t.ticket_no AS ticketNo,
+      t.store_id AS storeId,
+      c.name AS categoryName,
+      t.resolution_plan AS resolutionPlan,
+      t.status AS status,
+      t.submitted_at AS submittedAt,
+      t.completed_at AS completedAt,
+      COALESCE(po.confirmed_total, 0) AS purchaseAmount,
+      COALESCE(cc.labor_amount, 0) AS laborAmount,
+      COALESCE(cc.other_amount, 0) AS otherAmount,
+      (SELECT COUNT(*) FROM repair_ticket_events e WHERE e.ticket_id = t.id AND e.action = 'return') AS returnCount
+    FROM repair_tickets t
+    JOIN repair_assets a ON a.id = t.asset_id
+    LEFT JOIN repair_categories c ON c.id = t.category_id
+    LEFT JOIN repair_purchase_orders po ON po.ticket_id = t.id AND po.status != 'CANCELLED'
+    LEFT JOIN repair_cost_confirmations cc ON cc.ticket_id = t.id
+    <where>
+      t.submitted_at &gt;= #{since}
+      <if test="asOf != null">
+        AND t.submitted_at &lt;= #{asOf}
+      </if>
+      <if test="assetId != null">
+        AND t.asset_id = #{assetId}
+      </if>
+      <if test="assetId == null and brand != null and model != null">
+        AND a.brand = #{brand} AND a.model = #{model}
+      </if>
+      <if test="role == 'STORE_MANAGER'">
+        AND EXISTS (SELECT 1 FROM repair_member_stores ms WHERE ms.user_id = #{actor} AND ms.store_id = t.store_id)
+      </if>
+      <if test="role == 'ENGINEER'">
+        AND t.assignee_id = #{actor}
+      </if>
+    </where>
+    ORDER BY t.submitted_at DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="engineerLoads" resultType="map">
+    SELECT
+      m.user_id AS engineerId,
+      m.display_name AS displayName,
+      (SELECT COUNT(*) FROM repair_tickets t
+       WHERE t.assignee_id = m.user_id
+         AND t.status IN ('ASSIGNED', 'ACCEPTED', 'IN_PROGRESS', 'WAITING_ACCEPTANCE')
+         <if test="asOf != null">AND t.submitted_at &lt;= #{asOf}</if>) AS activeTicketCount,
+      (SELECT COALESCE(AVG(TIMESTAMPDIFF(MINUTE, t.assigned_at, t.accepted_at)), 0)
+       FROM repair_tickets t
+       WHERE t.assignee_id = m.user_id
+         AND t.accepted_at IS NOT NULL
+         AND t.assigned_at &gt;= #{since}
+         <if test="asOf != null">AND t.accepted_at &lt;= #{asOf}</if>) AS avgAcceptMinutes30d,
+      (SELECT COALESCE(AVG(TIMESTAMPDIFF(MINUTE, t.accepted_at, t.completed_at)), 0)
+       FROM repair_tickets t
+       WHERE t.assignee_id = m.user_id
+         AND t.completed_at IS NOT NULL
+         AND t.accepted_at &gt;= #{since}
+         <if test="asOf != null">AND t.completed_at &lt;= #{asOf}</if>) AS avgCompleteMinutes30d,
+      <choose>
+        <when test="storeId != null">
+          EXISTS (SELECT 1 FROM repair_tickets t WHERE t.assignee_id = m.user_id AND t.store_id = #{storeId}) AS servicedStoreBefore
+        </when>
+        <otherwise>
+          FALSE AS servicedStoreBefore
+        </otherwise>
+      </choose>
+    FROM repair_members m
+    WHERE m.role = 'ENGINEER' AND m.status = 'ACTIVE'
+    ORDER BY activeTicketCount ASC, m.user_id ASC
+    LIMIT #{limit}
+  </select>
+</mapper>

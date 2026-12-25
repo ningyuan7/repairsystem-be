@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.gaofeng.repair.logistics.mapper.LogisticsMapper">
+  <select id="shipment" resultType="com.gaofeng.repair.logistics.domain.Shipment">
+    SELECT * FROM repair_shipments WHERE id=#{id}
+  </select>
+  <select id="lockShipment" resultType="com.gaofeng.repair.logistics.domain.Shipment">
+    SELECT * FROM repair_shipments WHERE id=#{id} FOR UPDATE
+  </select>
+  <select id="shipmentsForPurchaseOrder" resultType="com.gaofeng.repair.logistics.domain.Shipment">
+    SELECT * FROM repair_shipments WHERE purchase_order_id=#{purchaseOrderId} ORDER BY id DESC
+  </select>
+  <select id="staleNonTerminalShipments" resultType="com.gaofeng.repair.logistics.domain.Shipment">
+    SELECT * FROM repair_shipments
+    WHERE state NOT IN ('DELIVERED', 'RETURNED')
+      AND (last_event_time IS NULL OR last_event_time &lt;= #{watermark})
+    ORDER BY id ASC
+  </select>
+  <insert id="insertShipment" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_shipments(direction, purchase_order_id, after_sales_order_id, carrier_code, waybill_no, parcel_count, state, projected_state, eta, last_event_time)
+    VALUES(#{direction}, #{purchaseOrderId}, #{afterSalesOrderId}, #{carrierCode}, #{waybillNo}, #{parcelCount}, #{state}, #{projectedState}, #{eta}, #{lastEventTime})
+  </insert>
+  <update id="updateShipment">
+    UPDATE repair_shipments
+    SET state=#{state}, projected_state=#{projectedState}, last_event_time=#{lastEventTime},
+        version=version+1, updated_at=UTC_TIMESTAMP(3)
+    WHERE id=#{id} AND version=#{version}
+  </update>
+
+  <select id="parcels" resultType="com.gaofeng.repair.logistics.domain.ShipmentParcel">
+    SELECT * FROM repair_shipment_parcels WHERE shipment_id=#{shipmentId} ORDER BY seq ASC
+  </select>
+  <select id="parcelBySeq" resultType="com.gaofeng.repair.logistics.domain.ShipmentParcel">
+    SELECT * FROM repair_shipment_parcels WHERE shipment_id=#{shipmentId} AND seq=#{seq}
+  </select>
+  <insert id="insertParcel" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_shipment_parcels(shipment_id, seq, state, delivered_at, received_by)
+    VALUES(#{shipmentId}, #{seq}, #{state}, #{deliveredAt}, #{receivedBy})
+  </insert>
+  <update id="updateParcel">
+    UPDATE repair_shipment_parcels
+    SET state=#{state}, delivered_at=#{deliveredAt}, received_by=#{receivedBy}, updated_at=UTC_TIMESTAMP(3)
+    WHERE shipment_id=#{shipmentId} AND seq=#{seq}
+  </update>
+
+  <select id="events" resultType="com.gaofeng.repair.logistics.domain.ShipmentEvent">
+    SELECT id, shipment_id, parcel_id, parcel_seq, carrier_code, raw_status, event_time, ingest_time,
+           location, idempotency_key, normalized_state, map_version,
+           is_out_of_order AS out_of_order, is_late AS late, received_by
+    FROM repair_shipment_events
+    WHERE shipment_id=#{shipmentId}
+    ORDER BY event_time ASC, id ASC
+  </select>
+  <insert id="insertEventIgnore" useGeneratedKeys="true" keyProperty="id">
+    INSERT IGNORE INTO repair_shipment_events(
+      shipment_id, parcel_id, parcel_seq, carrier_code, raw_status, event_time, ingest_time,
+      location, idempotency_key, normalized_state, map_version, is_out_of_order, is_late, received_by
+    ) VALUES(
+      #{shipmentId}, #{parcelId}, #{parcelSeq}, #{carrierCode}, #{rawStatus}, #{eventTime}, #{ingestTime},
+      #{location}, #{idempotencyKey}, #{normalizedState}, #{mapVersion}, #{outOfOrder}, #{late}, #{receivedBy}
+    )
+  </insert>
+
+  <select id="lookupNormalizedStatus" resultType="string">
+    SELECT normalized_state FROM repair_carrier_status_maps
+    WHERE carrier_code=#{carrierCode} AND raw_status=#{rawStatus} AND active=TRUE
+    ORDER BY id DESC LIMIT 1
+  </select>
+
+  <select id="activeOverride" resultType="com.gaofeng.repair.logistics.domain.ShipmentOverride">
+    SELECT * FROM repair_shipment_overrides
+    WHERE shipment_id=#{shipmentId} AND revoked_at IS NULL
+    ORDER BY id DESC LIMIT 1
+  </select>
+  <select id="overrides" resultType="com.gaofeng.repair.logistics.domain.ShipmentOverride">
+    SELECT * FROM repair_shipment_overrides
+    WHERE shipment_id=#{shipmentId}
+    ORDER BY id DESC
+  </select>
+  <insert id="insertOverride" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_shipment_overrides(shipment_id, target_state, overridden_projected_state, reason, operator_id)
+    VALUES(#{shipmentId}, #{targetState}, #{overriddenProjectedState}, #{reason}, #{operatorId})
+  </insert>
+  <update id="revokeOverride">
+    UPDATE repair_shipment_overrides
+    SET revoked_at=UTC_TIMESTAMP(3)
+    WHERE id=#{id} AND shipment_id=#{shipmentId} AND revoked_at IS NULL
+  </update>
+
+  <select id="alerts" resultType="com.gaofeng.repair.logistics.domain.ShipmentAlert">
+    SELECT * FROM repair_shipment_alerts WHERE shipment_id=#{shipmentId} ORDER BY id DESC
+  </select>
+  <select id="countOpenAlert" resultType="int">
+    SELECT COUNT(*) FROM repair_shipment_alerts
+    WHERE shipment_id=#{shipmentId} AND alert_type=#{alertType} AND status='OPEN'
+  </select>
+  <insert id="insertAlert" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_shipment_alerts(shipment_id, alert_type, severity, message, status)
+    VALUES(#{shipmentId}, #{alertType}, #{severity}, #{message}, 'OPEN')
+  </insert>
+
+  <select id="arrivalDraft" resultType="com.gaofeng.repair.logistics.domain.ArrivalDraft">
+    SELECT * FROM repair_arrival_drafts WHERE id=#{id}
+  </select>
+  <select id="arrivalDraftByShipment" resultType="com.gaofeng.repair.logistics.domain.ArrivalDraft">
+    SELECT * FROM repair_arrival_drafts WHERE shipment_id=#{shipmentId}
+  </select>
+  <select id="listArrivalDrafts" resultType="com.gaofeng.repair.logistics.domain.ArrivalDraft">
+    SELECT * FROM repair_arrival_drafts
+    <where>
+      <if test="status != null and status != ''">
+        status=#{status}
+      </if>
+    </where>
+    ORDER BY id DESC
+  </select>
+  <insert id="insertArrivalDraft" useGeneratedKeys="true" keyProperty="id">
+    INSERT IGNORE INTO repair_arrival_drafts(shipment_id, purchase_order_id, status, delivered_at, received_by, parcel_count, note)
+    VALUES(#{shipmentId}, #{purchaseOrderId}, 'PENDING', #{deliveredAt}, #{receivedBy}, #{parcelCount}, #{note})
+  </insert>
+  <update id="markArrivalDraftConfirmed">
+    UPDATE repair_arrival_drafts
+    SET status='CONFIRMED', confirmed_receipt_id=#{receiptId}, confirmed_by=#{confirmedBy},
+        confirmed_at=UTC_TIMESTAMP(3), updated_at=UTC_TIMESTAMP(3)
+    WHERE id=#{id} AND status='PENDING'
+  </update>
+</mapper>
