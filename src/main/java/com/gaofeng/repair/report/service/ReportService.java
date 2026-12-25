@@ -30,9 +30,16 @@ public class ReportService {
     public Overview overview(long actor,Period period) {
         access.hq(actor);var tickets=mapper.tickets(period);var purchases=mapper.purchases(period);var costs=mapper.costs(period);
         String ratio=tickets.getSubmitted()==0?null:BigDecimal.valueOf(tickets.getCohortCompleted()).divide(BigDecimal.valueOf(tickets.getSubmitted()),6,RoundingMode.HALF_UP).toPlainString();
-        return new Overview(period,Instant.now(),tickets.getSubmitted(),tickets.getCohortCompleted(),tickets.getCompleted(),tickets.getOpen(),ratio,hours(tickets.getAverageRepairSeconds()),hours(tickets.getAverageCycleSeconds()),hours(purchases.getAverageArrivalSeconds()),money(purchases.getPurchaseAmount()),money(costs.getCompletedCostAmount()),costs.getConfirmedCosts(),costs.getPendingCosts());
+        BigDecimal purchaseAmt = purchases.getPurchaseAmount() == null ? BigDecimal.ZERO : purchases.getPurchaseAmount();
+        BigDecimal reversalAmt = purchases.getReversalAmount() == null ? BigDecimal.ZERO : purchases.getReversalAmount();
+        BigDecimal netPurchaseAmt = purchaseAmt.add(reversalAmt);
+        return new Overview(period,Instant.now(),tickets.getSubmitted(),tickets.getCohortCompleted(),tickets.getCompleted(),tickets.getOpen(),ratio,hours(tickets.getAverageRepairSeconds()),hours(tickets.getAverageCycleSeconds()),hours(purchases.getAverageArrivalSeconds()),money(purchaseAmt),money(reversalAmt),money(netPurchaseAmt),money(costs.getCompletedCostAmount()),costs.getConfirmedCosts(),costs.getPendingCosts());
     }
-    public StoreReport stores(long actor,Period period,int page,int size) { access.hq(actor);AccessService.checkPage(page,size);return new StoreReport(period,new Page<>(mapper.stores(period,(page-1)*size,size).stream().map(row->new StoreRow(row.getId(),row.getName(),row.getRegion(),row.getSubmitted(),row.getCompleted(),row.getOpen(),row.getPendingCosts(),money(row.getPurchaseAmount()),money(row.getCompletedCostAmount()),hours(row.getAverageRepairSeconds()))).toList(),page,size,mapper.storeCount(period.storeId())),mapper.faults(period),mapper.purchaseRanks(period)); }
+    public StoreReport stores(long actor,Period period,int page,int size) { access.hq(actor);AccessService.checkPage(page,size);return new StoreReport(period,new Page<>(mapper.stores(period,(page-1)*size,size).stream().map(row->{
+        BigDecimal pAmt = row.getPurchaseAmount() == null ? BigDecimal.ZERO : row.getPurchaseAmount();
+        BigDecimal rAmt = row.getReversalAmount() == null ? BigDecimal.ZERO : row.getReversalAmount();
+        return new StoreRow(row.getId(),row.getName(),row.getRegion(),row.getSubmitted(),row.getCompleted(),row.getOpen(),row.getPendingCosts(),money(pAmt),money(rAmt),money(pAmt.add(rAmt)),money(row.getCompletedCostAmount()),hours(row.getAverageRepairSeconds()));
+    }).toList(),page,size,mapper.storeCount(period.storeId())),mapper.faults(period),mapper.purchaseRanks(period)); }
     public Page<EngineerRow> engineers(long actor,Period period,int page,int size) { access.hq(actor);AccessService.checkPage(page,size);return new Page<>(mapper.engineers(period,(page-1)*size,size).stream().map(row->new EngineerRow(row.getId(),row.getName(),row.getCompleted(),row.getOpen(),row.getReturned(),hours(row.getAverageRepairSeconds()))).toList(),page,size,mapper.engineerCount()); }
     public Page<EngineerDispatchRow> engineerDispatch(long actor,int page,int size) {
         access.hq(actor);AccessService.checkPage(page,size);

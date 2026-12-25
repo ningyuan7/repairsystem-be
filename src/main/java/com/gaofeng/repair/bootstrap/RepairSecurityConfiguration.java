@@ -27,6 +27,8 @@ import java.util.*;
 public class RepairSecurityConfiguration {
     private static final String AUTH_PREFIX = "/api/v1/auth/";
     private static final String REPAIR_PREFIX = "/api/v1/repair/";
+    private static final String AGENT_PREFIX = "/api/v1/agent/";
+    private static final String INTERNAL_AGENT_TOOLS_PREFIX = "/internal/agent/tools/";
     private static final String ACCEPT_INVITATION = REPAIR_PREFIX + "invitations/accept";
     private static final String PREVIEW_INVITATION = REPAIR_PREFIX + "invitations/preview";
     private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "PATCH", "DELETE");
@@ -40,10 +42,13 @@ public class RepairSecurityConfiguration {
                         .requestMatchers(HttpMethod.OPTIONS,"/**").permitAll()
                         .requestMatchers("/actuator/health","/error","/api/v1/auth/login","/api/v1/auth/register",
                                 "/api/v1/auth/token/refresh","/api/v1/auth/logout","/api/v1/auth/send-code","/api/v1/auth/password/reset",
-                                "/api/v1/repair/invitations/preview","/api/v1/repair/invitations/accept").permitAll()
+                                "/api/v1/repair/invitations/preview","/api/v1/repair/invitations/accept","/internal/agent/tools/**").permitAll()
                         .anyRequest().authenticated())
-                .oauth2ResourceServer(resource->resource.bearerTokenResolver(request->
-                    "/api/v1/auth/logout".equals(apiPath(request)) ? null : new org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver().resolve(request))
+                .oauth2ResourceServer(resource->resource.bearerTokenResolver(request-> {
+                    String path = apiPath(request);
+                    if ("/api/v1/auth/logout".equals(path) || path.startsWith(INTERNAL_AGENT_TOOLS_PREFIX)) return null;
+                    return new org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver().resolve(request);
+                })
                     .jwt(jwt->jwt.decoder(token->{
                     Jwt decoded=decoder.decode(token);
                     if(!"access".equals(decoded.getClaimAsString("token_type"))) throw new BadJwtException("Access token required");
@@ -115,7 +120,7 @@ public class RepairSecurityConfiguration {
     }
 
     private static boolean protectedRepairPath(String path) {
-        return path.startsWith(REPAIR_PREFIX) && !publicInvitation(path);
+        return (path.startsWith(REPAIR_PREFIX) && !publicInvitation(path)) || path.startsWith(AGENT_PREFIX);
     }
 
     private static boolean repairWrite(HttpServletRequest request, String path) {
@@ -124,8 +129,8 @@ public class RepairSecurityConfiguration {
 
     @Bean CorsConfigurationSource corsConfigurationSource(@Value("${repair.cors-origins:http://localhost:5173}") String origins) {
         var config=new CorsConfiguration(); config.setAllowedOrigins(Arrays.stream(origins.split(",")).map(String::strip).toList());
-        config.setAllowedMethods(List.of("GET","POST","PUT","PATCH","OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization","Content-Type","Idempotency-Key","X-Repair-Invitation","X-Repair-CSRF"));
+        config.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS"));
+        config.setAllowedHeaders(List.of("Authorization","Content-Type","Idempotency-Key","X-Repair-Invitation","X-Repair-CSRF","Last-Event-ID"));
         config.setExposedHeaders(List.of("X-Request-Id","Retry-After")); config.setMaxAge(600L);config.setAllowCredentials(true);
         var source=new UrlBasedCorsConfigurationSource(); source.registerCorsConfiguration("/**",config); return source;
     }

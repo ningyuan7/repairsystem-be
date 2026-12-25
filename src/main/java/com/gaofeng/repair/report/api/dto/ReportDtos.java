@@ -7,8 +7,8 @@ public final class ReportDtos {
     public record Period(Instant from,Instant to,Long storeId) {}
     public record Overview(Period period,Instant generatedAt,long submitted,long cohortCompleted,long completed,long currentOpen,
                            String completionRate,String averageRepairHours,String averageCycleHours,String averageArrivalHours,
-                           String purchaseAmount,String confirmedCompletedCostAmount,long confirmedCostCount,long pendingCostCount) {}
-    public record StoreRow(Long id,String name,String region,long submitted,long completed,long currentOpen,long pendingCostCount,String purchaseAmount,String confirmedCompletedCostAmount,String averageRepairHours) {}
+                           String purchaseAmount,String reversalAmount,String netPurchaseAmount,String confirmedCompletedCostAmount,long confirmedCostCount,long pendingCostCount) {}
+    public record StoreRow(Long id,String name,String region,long submitted,long completed,long currentOpen,long pendingCostCount,String purchaseAmount,String reversalAmount,String netPurchaseAmount,String confirmedCompletedCostAmount,String averageRepairHours) {}
     public record EngineerRow(Long id,String name,long completed,long currentOpen,long returned,String averageRepairHours) {}
     public record FacilityFault(String brand,String model,long count) {}
     public record PurchaseRank(String name,String brand,String model,long quantity,String amount) {}

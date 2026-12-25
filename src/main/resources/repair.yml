@@ -103,6 +103,16 @@ repair:
     region: ${REPAIR_OCR_REGION:ap-guangzhou}
     per-minute: 5
     per-day: 100
+  agent:
+    enabled: ${REPAIR_AGENT_ENABLED:false}
+    base-url: ${REPAIR_AGENT_BASE_URL:http://127.0.0.1:8602}
+    shared-secret: ${REPAIR_AGENT_SHARED_SECRET:}
+    token-ttl-seconds: ${REPAIR_AGENT_TOKEN_TTL:300}
+    max-steps: ${REPAIR_AGENT_MAX_STEPS:8}
+    timeout-seconds: ${REPAIR_AGENT_TIMEOUT:60}
+    daily-limit: ${REPAIR_AGENT_DAILY_LIMIT:100}
+    redis-database: ${REPAIR_AGENT_REDIS_DATABASE:9}
+    shadow: ${REPAIR_AGENT_SHADOW:false}
   bootstrap:
     enabled: ${REPAIR_BOOTSTRAP_ENABLED:false}
     email: ${REPAIR_BOOTSTRAP_EMAIL:}

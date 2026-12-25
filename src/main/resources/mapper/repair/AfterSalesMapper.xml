@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.gaofeng.repair.aftersales.mapper.AfterSalesMapper">
+  <select id="order" resultType="com.gaofeng.repair.aftersales.domain.AfterSalesOrder">
+    SELECT * FROM repair_after_sales_orders WHERE id=#{id}
+  </select>
+  <select id="lockOrder" resultType="com.gaofeng.repair.aftersales.domain.AfterSalesOrder">
+    SELECT * FROM repair_after_sales_orders WHERE id=#{id} FOR UPDATE
+  </select>
+  <select id="list" resultType="com.gaofeng.repair.aftersales.domain.AfterSalesOrder">
+    SELECT * FROM repair_after_sales_orders
+    <where>
+      <if test="status != null and status != ''">AND status=#{status}</if>
+      <if test="ticketId != null">AND source_ticket_id=#{ticketId}</if>
+    </where>
+    ORDER BY id DESC
+  </select>
+  <insert id="insertOrder" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_after_sales_orders(type, source_ticket_id, source_purchase_order_id, source_asset_id, status, in_warranty, reason, created_by)
+    VALUES(#{type}, #{sourceTicketId}, #{sourcePurchaseOrderId}, #{sourceAssetId}, #{status}, #{inWarranty}, #{reason}, #{createdBy})
+  </insert>
+  <update id="updateOrder">
+    UPDATE repair_after_sales_orders
+    SET status=#{status}, reject_reason=#{rejectReason}, close_note=#{closeNote}, closed_at=#{closedAt},
+        version=version+1, updated_at=UTC_TIMESTAMP(3)
+    WHERE id=#{id} AND version=#{version}
+  </update>
+
+  <select id="items" resultType="com.gaofeng.repair.aftersales.domain.AfterSalesItem">
+    SELECT * FROM repair_after_sales_items WHERE order_id=#{orderId} ORDER BY id ASC
+  </select>
+  <insert id="insertItem" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_after_sales_items(order_id, purchase_item_id, asset_id, qty, disposition)
+    VALUES(#{orderId}, #{purchaseItemId}, #{assetId}, #{qty}, #{disposition})
+  </insert>
+  <update id="markItemsClosed">
+    UPDATE repair_after_sales_items SET disposition='CLOSED' WHERE order_id=#{orderId}
+  </update>
+
+  <select id="latestPolicy" resultType="com.gaofeng.repair.aftersales.domain.WarrantyPolicy">
+    SELECT * FROM repair_warranty_policies
+    WHERE category_code=#{categoryCode}
+    ORDER BY effective_from DESC LIMIT 1
+  </select>
+
+  <select id="costReversalsByOrder" resultType="com.gaofeng.repair.aftersales.domain.CostReversal">
+    SELECT * FROM repair_cost_reversals WHERE after_sales_order_id=#{afterSalesOrderId} ORDER BY id ASC
+  </select>
+  <select id="costReversalsByTicket" resultType="com.gaofeng.repair.aftersales.domain.CostReversal">
+    SELECT * FROM repair_cost_reversals WHERE original_ticket_id=#{ticketId} ORDER BY id ASC
+  </select>
+  <insert id="insertCostReversal" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_cost_reversals(original_ticket_id, original_purchase_order_id, cost_type, after_sales_order_id, amount, reason)
+    VALUES(#{originalTicketId}, #{originalPurchaseOrderId}, #{costType}, #{afterSalesOrderId}, #{amount}, #{reason})
+  </insert>
+
+  <select id="assetReversalsByOrder" resultType="com.gaofeng.repair.aftersales.domain.AssetReversal">
+    SELECT * FROM repair_asset_reversals WHERE after_sales_order_id=#{afterSalesOrderId} ORDER BY id ASC
+  </select>
+  <insert id="insertAssetReversal" useGeneratedKeys="true" keyProperty="id">
+    INSERT INTO repair_asset_reversals(asset_id, from_state, to_state, after_sales_order_id, reason)
+    VALUES(#{assetId}, #{fromState}, #{toState}, #{afterSalesOrderId}, #{reason})
+  </insert>
+
+  <insert id="insertOutboxEvent">
+    INSERT INTO repair_outbox_events(id, aggregate_type, aggregate_id, event_type, payload, status)
+    VALUES(#{id}, #{aggregateType}, #{aggregateId}, #{eventType}, #{payload}, 'PENDING')
+  </insert>
+  <select id="pendingOutboxEvents" resultType="com.gaofeng.repair.aftersales.domain.OutboxEvent">
+    SELECT * FROM repair_outbox_events WHERE status='PENDING' ORDER BY created_at ASC LIMIT #{limit}
+  </select>
+  <update id="markOutboxProcessed">
+    UPDATE repair_outbox_events SET status='PROCESSED', processed_at=UTC_TIMESTAMP(3) WHERE id=#{id} AND status='PENDING'
+  </update>
+
+  <select id="findInconsistentReturnAssets" resultType="long">
+    SELECT t.replacement_asset_id
+    FROM repair_after_sales_orders o
+    JOIN repair_tickets t ON t.id = o.source_ticket_id
+    JOIN repair_assets a ON a.id = t.replacement_asset_id
+    LEFT JOIN repair_asset_reversals ar ON ar.after_sales_order_id = o.id AND ar.asset_id = t.replacement_asset_id
+    WHERE o.type = 'RETURN' AND o.status = 'CLOSED' AND t.replacement_asset_id IS NOT NULL
+      AND (a.lifecycle != 'RETIRED' OR ar.id IS NULL)
+  </select>
+
+  <select id="findClosedReturnsWithoutCostReversal" resultType="long">
+    SELECT o.id
+    FROM repair_after_sales_orders o
+    JOIN repair_purchase_orders p ON p.id = o.source_purchase_order_id AND p.confirmed_total &gt; 0
+    LEFT JOIN repair_cost_reversals cr ON cr.after_sales_order_id = o.id AND cr.cost_type = 'PURCHASE'
+    WHERE o.type = 'RETURN' AND o.status = 'CLOSED' AND cr.id IS NULL
+  </select>
+</mapper>

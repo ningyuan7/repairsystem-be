@@ -1,0 +1,446 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "RepairSystem Agent Frontend API",
+    "version": "1.0.0",
+    "description": "浏览器 ↔ Java 的 Agent 助手契约（全部走现有 HttpOnly 会话鉴权，不新增匿名端点）。"
+  },
+  "servers": [
+    {
+      "url": "/api/v1/agent"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/sessions": {
+      "post": {
+        "operationId": "createAgentSession",
+        "summary": "新建 Agent 会话（可绑定工单）",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "会话已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/sessions/{id}": {
+      "get": {
+        "operationId": "getAgentSession",
+        "summary": "查询会话详情与历史消息（刷新页面后恢复用）",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "responses": {
+          "200": {
+            "description": "会话详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionDetailResponse"
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "closeAgentSession",
+        "summary": "关闭会话并断开关联 SSE 连接",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "responses": {
+          "204": {
+            "description": "会话已关闭"
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/sessions/{id}/events": {
+      "get": {
+        "operationId": "streamAgentEvents",
+        "summary": "建立 SSE 事件流（支持 Last-Event-ID 断线重连回放最近 200 条）",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "断线重连时携带的上次收到的单调递增事件 ID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SSE 事件流，连接最长 10 分钟",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/SseTokenEvent" },
+                    { "$ref": "#/components/schemas/SseToolCallEvent" },
+                    { "$ref": "#/components/schemas/SseToolResultEvent" },
+                    { "$ref": "#/components/schemas/SseProposalEvent" },
+                    { "$ref": "#/components/schemas/SseAwaitingDecisionEvent" },
+                    { "$ref": "#/components/schemas/SseDoneEvent" },
+                    { "$ref": "#/components/schemas/SseErrorEvent" }
+                  ]
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/sessions/{id}/messages": {
+      "post": {
+        "operationId": "sendAgentMessage",
+        "summary": "发送用户消息，异步通过 SSE 推送结果",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理，增量结果经 SSE 推送",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAcceptedResponse"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/proposals/{id}/decide": {
+      "post": {
+        "operationId": "decideAgentProposal",
+        "summary": "采纳或拒绝建议（采纳在同一事务中调用现有业务 Service）",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalDecisionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "决策结果（幂等）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalDecisionResponse"
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "parameters": {
+      "SessionId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "错误响应",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["code", "message"],
+              "properties": {
+                "code": { "type": "string" },
+                "message": { "type": "string" },
+                "requestId": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "CreateSessionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ticketId": { "type": "string", "nullable": true }
+        }
+      },
+      "AgentSessionResponse": {
+        "type": "object",
+        "required": ["id", "status", "traceId", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "ticketId": { "type": "string", "nullable": true },
+          "status": {
+            "type": "string",
+            "enum": ["ACTIVE", "AWAITING_DECISION", "EXPIRED", "CLOSED"]
+          },
+          "traceId": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "lastActiveAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AgentMessage": {
+        "type": "object",
+        "required": ["id", "seq", "role", "content", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "seq": { "type": "integer", "minimum": 1 },
+          "role": { "type": "string", "enum": ["USER", "ASSISTANT", "SYSTEM"] },
+          "content": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "AgentSessionDetailResponse": {
+        "type": "object",
+        "required": ["session", "messages", "proposals"],
+        "properties": {
+          "session": { "$ref": "#/components/schemas/AgentSessionResponse" },
+          "messages": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/AgentMessage" }
+          },
+          "proposals": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Proposal" }
+          }
+        }
+      },
+      "SendMessageRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["content"],
+        "properties": {
+          "content": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        }
+      },
+      "MessageAcceptedResponse": {
+        "type": "object",
+        "required": ["messageId", "traceId"],
+        "properties": {
+          "messageId": { "type": "string" },
+          "traceId": { "type": "string" }
+        }
+      },
+      "ProposalEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tool", "ref"],
+        "properties": {
+          "tool": { "type": "string" },
+          "ref": { "type": "string" }
+        }
+      },
+      "ProposalRationaleItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["claim", "evidence"],
+        "properties": {
+          "claim": { "type": "string", "minLength": 1 },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/ProposalEvidence" }
+          }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "proposal_id",
+          "kind",
+          "ticket_id",
+          "summary",
+          "recommendation",
+          "rationale",
+          "confidence",
+          "expires_at"
+        ],
+        "properties": {
+          "proposal_id": { "type": "string" },
+          "kind": {
+            "type": "string",
+            "enum": ["REVIEW", "DISPATCH", "LOGISTICS_EXCEPTION", "AFTER_SALES"]
+          },
+          "ticket_id": { "type": "string" },
+          "summary": { "type": "string", "minLength": 1 },
+          "recommendation": { "type": "object" },
+          "rationale": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/components/schemas/ProposalRationaleItem" }
+          },
+          "confidence": {
+            "type": "string",
+            "enum": ["LOW", "MEDIUM", "HIGH"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["PENDING", "ACCEPTED", "REJECTED", "EXPIRED"]
+          },
+          "expires_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "ProposalDecisionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["decision"],
+        "properties": {
+          "decision": { "type": "string", "enum": ["ACCEPT", "REJECT"] },
+          "reason": { "type": "string", "maxLength": 500, "nullable": true }
+        }
+      },
+      "ProposalDecisionResponse": {
+        "type": "object",
+        "required": ["proposalId", "decision", "decidedAt"],
+        "properties": {
+          "proposalId": { "type": "string" },
+          "decision": { "type": "string", "enum": ["ACCEPT", "REJECT"] },
+          "reason": { "type": "string", "nullable": true },
+          "decidedAt": { "type": "string", "format": "date-time" },
+          "businessRef": { "type": "string", "nullable": true }
+        }
+      },
+      "SseTokenEvent": {
+        "type": "object",
+        "required": ["seq", "text"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "text": { "type": "string" }
+        }
+      },
+      "SseToolCallEvent": {
+        "type": "object",
+        "required": ["seq", "call_id", "tool", "args_digest"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "call_id": { "type": "string" },
+          "tool": { "type": "string" },
+          "args_digest": { "type": "string" }
+        }
+      },
+      "SseToolResultEvent": {
+        "type": "object",
+        "required": ["seq", "call_id", "status", "summary", "duration_ms"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "call_id": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["OK", "DENIED_OR_NOT_FOUND", "ERROR"]
+          },
+          "summary": { "type": "string" },
+          "duration_ms": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "SseProposalEvent": {
+        "$ref": "#/components/schemas/Proposal"
+      },
+      "SseAwaitingDecisionEvent": {
+        "type": "object",
+        "required": ["proposal_id", "expires_at"],
+        "properties": {
+          "proposal_id": { "type": "string" },
+          "expires_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "SseDoneEvent": {
+        "type": "object",
+        "required": ["seq", "finish_reason"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "finish_reason": {
+            "type": "string",
+            "enum": ["stop", "awaiting_decision", "timeout", "cancelled", "budget_exceeded", "error"]
+          }
+        }
+      },
+      "SseErrorEvent": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}
